@@ -37,7 +37,9 @@ piecesets:
 boards:
   "3x20": {shape: "[0-2][0-j]"}
   "5x18-1": {shape: "0[1-h] [1-4][0-h]"} # Family Blokus Storage Box
-  "9x10-1": {shape: "0[1-9] [1-8][0-9]"} # Family Blokus Storage Box - Christmas 2026?
+  "5x9x2-1": {shape: "0[1-8] [1-4][0-8] [0-4][a-i]"} # Family Blokus Storage Box - Christmas 2026
+  "6x15-1": {shape: "0[1-e] [1-5][0-e]"} # Family Blokus Storage Box
+  "9x10-1": {shape: "0[1-9] [1-8][0-9]"} # Family Blokus Storage Box
   "5x6-1": {shape: "0[1-5] [1-4][0-5]"} # Family Blokus Storage Box w/o pentominoes
   "1x1": {shape: "00"}
   "2x2": {shape: "[01][01]"}
