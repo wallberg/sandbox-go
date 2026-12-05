@@ -29,16 +29,18 @@ Uses YAML for input and output`,
 }
 
 type xccCommand struct {
-	Input         string `short:"i" long:"input" description:"Input YAML" default:"-"`
-	Output        string `short:"o" long:"output" description:"Output YAML" default:"-"`
-	Verbosity     int    `short:"v" long:"verbosity" description:"Verbosity level" default:"1"`
-	Delta         int    `short:"d" long:"delta" description:"Display progress ~Delta nodes (Verbosity > 0)" default:"100000000"`
-	Compact       bool   `short:"c" long:"compact" description:"Output solutions in compact format, one per line"`
-	Minimax       bool   `short:"m" long:"minimax" description:"Return minimax solutions (multiple)"`
-	MinimaxSingle bool   `short:"s" long:"minimax-single" description:"Return minimax solutions (single)"`
-	Exercise83    bool   `short:"e" long:"exercise83" description:"Use the curious extension of Exercise 7.2.2.1-83"`
-	DisableSharp  bool   `short:"p" long:"disable-sharp" description:"Disable use of the sharp preference heuristic"`
-	Limit         int    `short:"l" long:"limit" description:"Halt after this number of solutions found" default:"0"`
+	Input            string `short:"i" long:"input" description:"Input YAML" default:"-"`
+	Output           string `short:"o" long:"output" description:"Output YAML" default:"-"`
+	Verbosity        int    `short:"v" long:"verbosity" description:"Verbosity level" default:"1"`
+	Delta            int    `short:"d" long:"delta" description:"Display progress ~Delta nodes (Verbosity > 0)" default:"100000000"`
+	Compact          bool   `short:"c" long:"compact" description:"Output solutions in compact format, one per line"`
+	Minimax          bool   `short:"m" long:"minimax" description:"Return minimax solutions (multiple)"`
+	MinimaxSingle    bool   `short:"s" long:"minimax-single" description:"Return minimax solutions (single)"`
+	Exercise83       bool   `short:"e" long:"exercise83" description:"Use the curious extension of Exercise 7.2.2.1-83"`
+	DisableSharp     bool   `short:"p" long:"disable-sharp" description:"Disable use of the sharp preference heuristic"`
+	Limit            int    `short:"l" long:"limit" description:"Halt after this number of solutions found" default:"0"`
+	Polyomino        bool   `short:"y" long:"polyomino" description:"Display solutions as polyomino outlines on a 2D board (input from 'po xc')"`
+	PolyominoCompact bool   `short:"Y" long:"polyomino-compact" description:"Display solutions as a polyomino letter grid on a 2D board (input from 'po xc')"`
 }
 
 func (command xccCommand) Execute(args []string) error {
@@ -47,6 +49,11 @@ func (command xccCommand) Execute(args []string) error {
 	// Validate Minimax options
 	if command.Minimax && command.MinimaxSingle {
 		return fmt.Errorf("please select only one of --minimax, --minimax-single")
+	}
+
+	// Validate Polyomino options
+	if command.Polyomino && command.PolyominoCompact {
+		return fmt.Errorf("please select only one of --polyomino, --polyomino-compact")
 	}
 
 	// Open input file for reading
@@ -120,7 +127,28 @@ func (command xccCommand) Execute(args []string) error {
 			return err
 		}
 
-		if !command.Compact {
+		if command.Polyomino || command.PolyominoCompact {
+			render := taocp.PolyominoSolutionString
+			if command.PolyominoCompact {
+				render = taocp.PolyominoSolutionCompactString
+			}
+			board, err := render(xcYaml.Items, solution)
+			if err != nil {
+				return err
+			}
+			if !command.Compact {
+				// Explicit indentation indicator, since a row may begin with ' '
+				output.WriteString("  - |2\n")
+				for line := range strings.SplitSeq(board, "\n") {
+					output.WriteString("    ")
+					output.WriteString(line)
+					output.WriteString("\n")
+				}
+			} else {
+				output.WriteString(board)
+				output.WriteString("\n\n")
+			}
+		} else if !command.Compact {
 			output.WriteString("  -\n")
 			for _, option := range solution {
 				output.WriteString("    - \"")

@@ -3,6 +3,7 @@ package taocp
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -52,6 +53,127 @@ func TestParsePlacementPairs(t *testing.T) {
 
 		if !reflect.DeepEqual(c.pairs, pairs) {
 			t.Errorf("pairs = %v; want %v", pairs, c.pairs)
+		}
+	}
+}
+
+func TestParsePoint(t *testing.T) {
+
+	cases := []struct {
+		s     string // string to parse
+		point Point  // parsed point
+		err   bool   // true if error is expected
+	}{
+		{"00", Point{X: 0, Y: 0}, false},
+		{"0a", Point{X: 0, Y: 10}, false},
+		{"Z9", Point{X: 61, Y: 9}, false},
+		{"0", Point{}, true},
+		{"000", Point{}, true},
+		{"0-", Point{}, true},
+		{"s5pP", Point{}, true},
+	}
+
+	for _, c := range cases {
+		point, err := ParsePoint(c.s)
+
+		if (err != nil) != c.err {
+			t.Errorf("ParsePoint(%q): (err != nil) = %v; want %v", c.s, err != nil, c.err)
+		}
+
+		if point != c.point {
+			t.Errorf("ParsePoint(%q) = %v; want %v", c.s, point, c.point)
+		}
+	}
+}
+
+func TestPolyominoSolutionCompactString(t *testing.T) {
+
+	items, options, sitems := Polyominoes([]string{"2", "3"}, "3x3-1")
+
+	// Hand-built solution; the board has no cell 00
+	solution := [][]string{
+		{"s2pB", "01", "02"},
+		{"s3pC", "10", "11", "12"},
+		{"s3pD", "20", "21"},
+	}
+	got, err := PolyominoSolutionCompactString(items, solution)
+	if err != nil {
+		t.Fatalf("PolyominoSolutionCompactString: unexpected error: %v", err)
+	}
+	want := " BB\nCCC\nDD."
+	if got != want {
+		t.Errorf("PolyominoSolutionCompactString =\n%s\nwant\n%s", got, want)
+	}
+
+	// Point outside the board
+	_, err = PolyominoSolutionCompactString(items, [][]string{{"s2pB", "33", "34"}})
+	if err == nil {
+		t.Errorf("PolyominoSolutionCompactString: expected error for point outside the board")
+	}
+
+	// Solver solutions fully cover the board
+	count := 0
+	stats := &ExactCoverStats{}
+	for solution := range ExactCover(items, options, sitems, stats) {
+		got, err := PolyominoSolutionCompactString(items, solution)
+		if err != nil {
+			t.Fatalf("PolyominoSolutionCompactString: unexpected error: %v", err)
+		}
+		lines := strings.Split(got, "\n")
+		if len(lines) != 3 || lines[0][0] != ' ' || strings.ContainsAny(got, ".?") {
+			t.Errorf("PolyominoSolutionCompactString =\n%s\nnot a full 3x3-1 board", got)
+		}
+		count++
+	}
+	if count != 4 {
+		t.Errorf("Found %d solutions; want 4", count)
+	}
+}
+
+func TestPolyominoSolutionString(t *testing.T) {
+
+	cases := []struct {
+		shapes   []string   // names of the piece shapes
+		board    string     // name of the board shape
+		solution [][]string // solution to render
+		want     string     // expected rendering
+	}{
+		{
+			// Single shape: no interior edges
+			[]string{"4"}, "2x2",
+			[][]string{{"s4pH", "00", "01", "10", "11"}},
+			"+---+---+\n" +
+				"| H   H |\n" +
+				"+       +\n" +
+				"| H   H |\n" +
+				"+---+---+",
+		},
+		{
+			// Missing cell 00 and an uncovered cell 22
+			[]string{"2", "3"}, "3x3-1",
+			[][]string{
+				{"s2pB", "01", "02"},
+				{"s3pC", "10", "11", "12"},
+				{"s3pD", "20", "21"},
+			},
+			"    +---+---+\n" +
+				"    | B   B |\n" +
+				"+---+---+---+\n" +
+				"| C   C   C |\n" +
+				"+---+---+---+\n" +
+				"| D   D | . |\n" +
+				"+---+---+---+",
+		},
+	}
+
+	for _, c := range cases {
+		items, _, _ := Polyominoes(c.shapes, c.board)
+		got, err := PolyominoSolutionString(items, c.solution)
+		if err != nil {
+			t.Fatalf("PolyominoSolutionString: unexpected error: %v", err)
+		}
+		if got != c.want {
+			t.Errorf("PolyominoSolutionString =\n%s\nwant\n%s", got, c.want)
 		}
 	}
 }
