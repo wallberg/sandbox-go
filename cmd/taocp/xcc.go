@@ -144,7 +144,6 @@ func (command xccCommand) Execute(args []string) error {
 		if command.Limit > 0 && stats.Solutions == command.Limit {
 			return nil
 		}
-		return nil
 	}
 
 	return nil
