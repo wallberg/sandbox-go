@@ -23,6 +23,12 @@ tasks:
     cmds:
     - go test {{.GOPACKAGES}}
 
+  test:clean:
+    desc:
+      Wipe the test cache
+    cmds:
+    - go clean -testcache
+
   test:long:
     desc:
       Long Tests
