@@ -1,6 +1,7 @@
 package taocp
 
 import (
+	"errors"
 	"fmt"
 	"iter"
 	"log"
@@ -24,12 +25,52 @@ type ExactCoverStats struct {
 	Delta        int  // Display progress every Delta number of Nodes
 	SuppressDump bool // Don't display the dump()
 
+	// Cancel, when closed, halts the search; the iterator yields ErrCancelled.
+	// Checked every cancelCheckInterval nodes. Currently honored by XCC only.
+	// Not a TAOCP feature; a hook for interactive callers.
+	Cancel <-chan struct{}
+
+	// ProgressFunc, when set and Progress is true, receives a snapshot of the
+	// stats every Delta nodes instead of progress being logged. Currently
+	// honored by XCC only. Not a TAOCP feature; a hook for interactive callers.
+	ProgressFunc func(ExactCoverStats)
+
 	// Statistics collectors
 	MaxLevel  int   // Maximum level reached
 	Theta     int   // Display progress at next Theta number of Nodes
 	Levels    []int // Count of times each level is entered
 	Nodes     int   // Count of nodes processed
 	Solutions int   // Count of solutions returned
+}
+
+// ErrCancelled is yielded when a search is halted via ExactCoverStats.Cancel
+var ErrCancelled = errors.New("search cancelled")
+
+// cancelCheckInterval is the number of nodes between checks of
+// ExactCoverStats.Cancel; must be a power of 2
+const cancelCheckInterval = 1 << 12
+
+// cancelled reports whether stats.Cancel has been closed, checking only every
+// cancelCheckInterval nodes to keep the cost negligible
+func (s *ExactCoverStats) cancelled() bool {
+	if s.Cancel == nil || s.Nodes&(cancelCheckInterval-1) != 0 {
+		return false
+	}
+	select {
+	case <-s.Cancel:
+		return true
+	default:
+		return false
+	}
+}
+
+// snapshot returns a copy of the stats safe to hand to another goroutine
+func (s *ExactCoverStats) snapshot() ExactCoverStats {
+	c := *s
+	c.Levels = append([]int(nil), s.Levels...)
+	c.Cancel = nil
+	c.ProgressFunc = nil
+	return c
 }
 
 func (s ExactCoverStats) String() string {

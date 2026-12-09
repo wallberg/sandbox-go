@@ -459,6 +459,11 @@ func XCC(items []string, options [][]string, secondary []string,
 
 		showProgress := func() {
 
+			if stats.ProgressFunc != nil {
+				stats.ProgressFunc(stats.snapshot())
+				return
+			}
+
 			if debug && stats.Verbosity > 0 {
 				dump()
 			}
@@ -886,6 +891,7 @@ func XCC(items []string, options [][]string, secondary []string,
 
 		if err := validate(); err != nil {
 			yield(nil, err)
+			return
 		}
 		initialize()
 
@@ -908,6 +914,11 @@ func XCC(items []string, options [][]string, secondary []string,
 		if stats != nil {
 			stats.Levels[level]++
 			stats.Nodes++
+
+			if stats.cancelled() {
+				yield(nil, ErrCancelled)
+				return
+			}
 
 			if progress {
 				if level > stats.MaxLevel {
@@ -993,6 +1004,11 @@ func XCC(items []string, options [][]string, secondary []string,
 
 		if stats != nil {
 			stats.Nodes++
+
+			if stats.cancelled() {
+				yield(nil, ErrCancelled)
+				return
+			}
 		}
 
 		// Uncommit each of the items in this option

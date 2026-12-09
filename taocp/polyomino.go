@@ -152,6 +152,70 @@ func ParsePlacementPairs(s string) (Polyomino, error) {
 	return po, nil
 }
 
+// PairsString formats a polyomino in the placement pair specification format
+// read by ParsePlacementPairs, e.g. "0[1-9] [1-8][0-9]". Rows (X values) with
+// identical sets of Y values are combined into a single pair. Coordinates must
+// be in [0, 62). Not a TAOCP implementation; a formatting helper only.
+func (po Polyomino) PairsString() string {
+
+	// values formats a sorted list of distinct values, compressing runs
+	values := func(vs []int) string {
+		if len(vs) == 1 {
+			return string(valueMap[vs[0]])
+		}
+		var b strings.Builder
+		b.WriteByte('[')
+		for i := 0; i < len(vs); {
+			j := i
+			for j+1 < len(vs) && vs[j+1] == vs[j]+1 {
+				j++
+			}
+			b.WriteByte(valueMap[vs[i]])
+			if j > i+1 {
+				b.WriteByte('-')
+				b.WriteByte(valueMap[vs[j]])
+			} else if j == i+1 {
+				b.WriteByte(valueMap[vs[j]])
+			}
+			i = j + 1
+		}
+		b.WriteByte(']')
+		return b.String()
+	}
+
+	// Collect the sorted Y values for each X
+	sorted := make(Polyomino, len(po))
+	copy(sorted, po)
+	sortPoints(sorted)
+	var xs []int
+	ys := make(map[int][]int)
+	for _, point := range sorted {
+		if len(ys[point.X]) == 0 {
+			xs = append(xs, point.X)
+		}
+		if n := len(ys[point.X]); n == 0 || ys[point.X][n-1] != point.Y {
+			ys[point.X] = append(ys[point.X], point.Y)
+		}
+	}
+
+	// Group X values with identical Y values, in order of first appearance
+	var keys []string
+	groups := make(map[string][]int)
+	for _, x := range xs {
+		key := values(ys[x])
+		if len(groups[key]) == 0 {
+			keys = append(keys, key)
+		}
+		groups[key] = append(groups[key], x)
+	}
+
+	pairs := make([]string, len(keys))
+	for i, key := range keys {
+		pairs[i] = values(groups[key]) + key
+	}
+	return strings.Join(pairs, " ")
+}
+
 // BasePlacements takes one placement pair as input and shifts it to minimum
 // coordinates, and optionally generates every possible transformation using
 // rotate and reflect.
@@ -221,83 +285,121 @@ func BasePlacements(first Polyomino, transform bool) []Polyomino {
 	return placements
 }
 
-// Polyominoes uses the list of piece shape set names and the board shape name
-// found in PolyominoSets to generate items, options, and secondary items
-// to find solutions using ExactCover().
-func Polyominoes(shapeSetNames []string, boardName string) ([]string, [][]string, []string) {
+// PolyominoPiece is one piece of a PolyominoProblem.
+type PolyominoPiece struct {
+	Name       string      // primary item name, e.g. "s5pP"; the character after the last 'p' is its display label
+	Placements []Polyomino // base placements (rotations/reflections), each translated to the origin
+	Fixed      Polyomino   // when non-empty, the piece is pre-placed on exactly these board cells
+}
 
-	// Build the list of items
-	items := make([]string, 0)
-	cells := make(map[Point]bool)
+// PolyominoProblem generates items, options, and secondary items for an exact
+// cover of an arbitrary board by the given pieces, each used exactly once. A
+// piece with Fixed cells contributes the single option for that placement.
+// Board points must have coordinates in [0, 62) so they can be encoded as
+// two-character cell items.
+func PolyominoProblem(board Polyomino, pieces []PolyominoPiece) (items []string, options [][]string, secondary []string, err error) {
+
+	cellItem := func(point Point) string {
+		return fmt.Sprintf("%c%c", valueMap[point.X], valueMap[point.Y])
+	}
 
 	// Add the piece items
-	for _, piecesetName := range shapeSetNames {
-		pieceset := PolyominoSets.PieceSets[piecesetName]
-		for shapeName := range pieceset {
-			name := fmt.Sprintf("s%sp%s", piecesetName, shapeName)
-			items = append(items, name)
-		}
+	for _, piece := range pieces {
+		items = append(items, piece.Name)
 	}
 
 	// Add the board items
-	board := PolyominoSets.Boards[boardName]
-	if board == nil {
-		log.Fatalf("Can't find board shape named '%s'", boardName)
+	cells := make(Pointset)
+	for _, point := range board {
+		if point.X < 0 || point.X >= len(valueMap) || point.Y < 0 || point.Y >= len(valueMap) {
+			return nil, nil, nil, fmt.Errorf("board point %v out of range [0, %d)", point, len(valueMap))
+		}
+		if !cells[point] {
+			items = append(items, cellItem(point))
+			cells[point] = true
+		}
 	}
-	_, _, xMaxBoard, yMaxBoard := minmax(board.Placements[0])
-
-	for _, point := range board.Placements[0] {
-		cellItem := fmt.Sprintf("%c%c", valueMap[point.X], valueMap[point.Y])
-		items = append(items, cellItem)
-		cells[point] = true
+	if len(cells) == 0 {
+		return items, options, []string{}, nil
 	}
+	xMinBoard, yMinBoard, xMaxBoard, yMaxBoard := minmax(board)
 
 	// Build the list of options
-	options := make([][]string, 0)
+	options = make([][]string, 0)
+	for _, piece := range pieces {
 
-	// Iterate over each shape
-	for _, piecesetName := range shapeSetNames {
-		pieceset := PolyominoSets.PieceSets[piecesetName]
-		for shapeName, shape := range pieceset {
+		// A pre-placed piece has exactly one option
+		if len(piece.Fixed) > 0 {
+			option := []string{piece.Name}
+			for _, point := range piece.Fixed {
+				if !cells[point] {
+					return nil, nil, nil, fmt.Errorf("piece %s fixed point %v is not on the board", piece.Name, point)
+				}
+				option = append(option, cellItem(point))
+			}
+			options = append(options, option)
+			continue
+		}
 
-			// Iterate over each shape base placement
-			for _, placement := range shape.Placements {
+		// Iterate over each shape base placement
+		for _, placement := range piece.Placements {
 
-				// Get the bounds of this placement
-				_, _, xMax, yMax := minmax(placement)
+			// Get the bounds of this placement
+			_, _, xMax, yMax := minmax(placement)
 
-				// Iterate over delta placements
-				for xDelta := 0; xDelta+xMax <= xMaxBoard; xDelta++ {
-					for yDelta := 0; yDelta+yMax <= yMaxBoard; yDelta++ {
+			// Iterate over delta placements
+			for xDelta := xMinBoard; xDelta+xMax <= xMaxBoard; xDelta++ {
+				for yDelta := yMinBoard; yDelta+yMax <= yMaxBoard; yDelta++ {
 
-						// Add the option, if all cells are in the board
-						option := make([]string, len(placement)+1)
-						name := fmt.Sprintf("s%sp%s", piecesetName, shapeName)
-						option[0] = name
-						addOption := true
-						for i, point := range placement {
-							x, y := point.X, point.Y
-							x += xDelta
-							y += yDelta
-							if !cells[Point{X: x, Y: y}] {
-								addOption = false
-								break
-							}
-							cellItem := fmt.Sprintf("%c%c",
-								valueMap[x], valueMap[y])
-							option[i+1] = cellItem
+					// Add the option, if all cells are in the board
+					option := make([]string, len(placement)+1)
+					option[0] = piece.Name
+					addOption := true
+					for i, point := range placement {
+						point = Point{X: point.X + xDelta, Y: point.Y + yDelta}
+						if !cells[point] {
+							addOption = false
+							break
 						}
-						if addOption {
-							options = append(options, option)
-						}
+						option[i+1] = cellItem(point)
+					}
+					if addOption {
+						options = append(options, option)
 					}
 				}
 			}
 		}
 	}
 
-	return items, options, []string{}
+	return items, options, []string{}, nil
+}
 
+// Polyominoes uses the list of piece shape set names and the board shape name
+// found in PolyominoSets to generate items, options, and secondary items
+// to find solutions using ExactCover().
+func Polyominoes(shapeSetNames []string, boardName string) ([]string, [][]string, []string) {
+
+	board := PolyominoSets.Boards[boardName]
+	if board == nil {
+		log.Fatalf("Can't find board shape named '%s'", boardName)
+	}
+
+	// Collect the pieces
+	var pieces []PolyominoPiece
+	for _, piecesetName := range shapeSetNames {
+		for shapeName, shape := range PolyominoSets.PieceSets[piecesetName] {
+			pieces = append(pieces, PolyominoPiece{
+				Name:       fmt.Sprintf("s%sp%s", piecesetName, shapeName),
+				Placements: shape.Placements,
+			})
+		}
+	}
+
+	items, options, secondary, err := PolyominoProblem(board.Placements[0], pieces)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return items, options, secondary
 }
 
 // Region ids in a polyominoGrid for cells not covered by a solution option

@@ -1,9 +1,11 @@
 package taocp
 
 import (
+	"errors"
 	"log"
 	"reflect"
 	"testing"
+	"time"
 )
 
 var (
@@ -371,5 +373,51 @@ func TestXCCminimax(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestXCCCancel(t *testing.T) {
+
+	// Pentominoes on 8x8 has no solution and takes a long time to prove it
+	items, options, secondary := Polyominoes([]string{"5"}, "8x8")
+
+	cancel := make(chan struct{})
+	progressCalls := 0
+	stats := &ExactCoverStats{
+		Progress: true,
+		Delta:    10000,
+		Cancel:   cancel,
+		ProgressFunc: func(s ExactCoverStats) {
+			progressCalls++
+			if s.Nodes >= 50000 {
+				close(cancel)
+			}
+		},
+	}
+
+	start := time.Now()
+	gotErr := false
+	for solution, err := range XCC(items, options, secondary, stats, nil) {
+		if err != nil {
+			if !errors.Is(err, ErrCancelled) {
+				t.Fatalf("XCC: got error %v; want ErrCancelled", err)
+			}
+			gotErr = true
+			continue
+		}
+		t.Fatalf("XCC: unexpected solution %v", solution)
+	}
+
+	if !gotErr {
+		t.Error("XCC: expected ErrCancelled")
+	}
+	if progressCalls < 5 {
+		t.Errorf("ProgressFunc called %d times; want >= 5", progressCalls)
+	}
+	if stats.Nodes > 50000+2*cancelCheckInterval+10000 {
+		t.Errorf("search continued to %d nodes after cancel", stats.Nodes)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Errorf("cancelled search took %v", elapsed)
 	}
 }

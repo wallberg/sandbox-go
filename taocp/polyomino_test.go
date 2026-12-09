@@ -533,3 +533,124 @@ func TestPolyominoFill(t *testing.T) {
 		}
 	}
 }
+
+// polyominoPieces collects the PolyominoPiece list for the named piece sets
+func polyominoPieces(shapeSetNames ...string) (pieces []PolyominoPiece) {
+	for _, setName := range shapeSetNames {
+		for shapeName, shape := range PolyominoSets.PieceSets[setName] {
+			pieces = append(pieces, PolyominoPiece{
+				Name:       fmt.Sprintf("s%sp%s", setName, shapeName),
+				Placements: shape.Placements,
+			})
+		}
+	}
+	return pieces
+}
+
+// countXCC counts the solutions of an XCC problem, failing on error
+func countXCC(t *testing.T, items []string, options [][]string, secondary []string) (count int) {
+	t.Helper()
+	for _, err := range XCC(items, options, secondary, nil, nil) {
+		if err != nil {
+			t.Fatalf("XCC: unexpected error: %v", err)
+		}
+		count++
+	}
+	return count
+}
+
+func TestPolyominoProblem(t *testing.T) {
+
+	board := PolyominoSets.Boards["3x3"].Placements[0]
+
+	// Same solution count as the named-board equivalent
+	items, options, secondary, err := PolyominoProblem(board, polyominoPieces("1", "2", "3"))
+	if err != nil {
+		t.Fatalf("PolyominoProblem: unexpected error: %v", err)
+	}
+	if got := countXCC(t, items, options, secondary); got != 48 {
+		t.Errorf("3x3 with sets 1,2,3: got %d solutions; want 48", got)
+	}
+
+	// A board away from the origin has the same solutions
+	shifted := make(Polyomino, len(board))
+	for i, point := range board {
+		shifted[i] = Point{X: point.X + 2, Y: point.Y + 3}
+	}
+	items, options, secondary, err = PolyominoProblem(shifted, polyominoPieces("1", "2", "3"))
+	if err != nil {
+		t.Fatalf("PolyominoProblem: unexpected error: %v", err)
+	}
+	if got := countXCC(t, items, options, secondary); got != 48 {
+		t.Errorf("shifted 3x3 with sets 1,2,3: got %d solutions; want 48", got)
+	}
+
+	// Fixing the monomino at 00 keeps exactly the solutions with A at 00
+	want := 0
+	for solution := range XCC(items, options, secondary, nil, nil) {
+		for _, option := range solution {
+			if option[0] == "s1pA" && option[1] == "23" {
+				want++
+			}
+		}
+	}
+	pieces := polyominoPieces("1", "2", "3")
+	for i := range pieces {
+		if pieces[i].Name == "s1pA" {
+			pieces[i].Fixed = Polyomino{{X: 2, Y: 3}}
+		}
+	}
+	items, options, secondary, err = PolyominoProblem(shifted, pieces)
+	if err != nil {
+		t.Fatalf("PolyominoProblem: unexpected error: %v", err)
+	}
+	if got := countXCC(t, items, options, secondary); got != want || want == 0 {
+		t.Errorf("fixed monomino: got %d solutions; want %d (> 0)", got, want)
+	}
+
+	// Errors
+	pieces[0].Fixed = Polyomino{{X: 9, Y: 9}}
+	pieces[0].Name = "s1pA"
+	if _, _, _, err := PolyominoProblem(shifted, pieces[:1]); err == nil {
+		t.Error("fixed point off the board: expected error")
+	}
+	if _, _, _, err := PolyominoProblem(Polyomino{{X: 62, Y: 0}}, nil); err == nil {
+		t.Error("board point out of range: expected error")
+	}
+}
+
+func TestPolyominoPairsString(t *testing.T) {
+
+	cases := []struct {
+		s    string // pair string to parse
+		want string // canonical pair string
+	}{
+		{"00", "00"},
+		{"0[01]", "0[01]"},
+		{"0[1-9] [1-8][0-9]", "0[1-9] [1-8][0-9]"},
+		{"0[1-8] [1-4][0-8] [0-4][a-i]", "0[1-8a-i] [1-4][0-8a-i]"},
+		{"00 02 1[012]", "0[02] 1[0-2]"},
+		{"10 [012]1 02", "0[12] 1[01] 21"},
+		{"[0-2][0-j]", "[0-2][0-j]"},
+	}
+
+	for _, c := range cases {
+		po, err := ParsePlacementPairs(c.s)
+		if err != nil {
+			t.Fatalf("ParsePlacementPairs(%q): unexpected error: %v", c.s, err)
+		}
+		got := po.PairsString()
+		if got != c.want {
+			t.Errorf("PairsString(%q) = %q; want %q", c.s, got, c.want)
+		}
+
+		// Round trip
+		back, err := ParsePlacementPairs(got)
+		if err != nil {
+			t.Fatalf("ParsePlacementPairs(%q): unexpected error: %v", got, err)
+		}
+		if !reflect.DeepEqual(back, po) {
+			t.Errorf("round trip of %q: got %v; want %v", c.s, back, po)
+		}
+	}
+}
