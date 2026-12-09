@@ -1,0 +1,291 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/wallberg/sandbox-go/taocp"
+	"gopkg.in/yaml.v2"
+)
+
+// press sends a sequence of keys to the model
+func press(m *model, keys ...string) {
+	for _, key := range keys {
+		var msg tea.KeyMsg
+		switch key {
+		case " ":
+			msg = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
+		case "enter":
+			msg = tea.KeyMsg{Type: tea.KeyEnter}
+		case "esc":
+			msg = tea.KeyMsg{Type: tea.KeyEsc}
+		case "tab":
+			msg = tea.KeyMsg{Type: tea.KeyTab}
+		case "down":
+			msg = tea.KeyMsg{Type: tea.KeyDown}
+		case "right":
+			msg = tea.KeyMsg{Type: tea.KeyRight}
+		default:
+			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}
+		}
+		m.Update(msg)
+	}
+}
+
+// waitDone feeds solver messages to the model until the search finishes
+func waitDone(t *testing.T, m *model) {
+	t.Helper()
+	timeout := time.After(30 * time.Second)
+	for m.solve.running {
+		select {
+		case msg, ok := <-m.solve.msgs:
+			if !ok {
+				t.Fatal("solver channel closed before done")
+			}
+			m.updateSolver(msg)
+		case <-timeout:
+			t.Fatalf("search did not finish: stats=%+v solutions=%d", m.solve.stats, len(m.solve.solutions))
+		}
+	}
+}
+
+// selectSet selects all pieces in a set via the Pieces screen
+func selectSet(m *model, set string) {
+	for i, row := range m.pieceRows() {
+		if row.piece == nil && row.set == set {
+			m.pcursor = i
+			press(m, " ")
+		}
+	}
+}
+
+// namedBoard loads a named board via the Board screen
+func namedBoard(t *testing.T, m *model, name string) {
+	t.Helper()
+	m.screen = screenBoard
+	for range m.cat.boardNames {
+		press(m, "n")
+		if m.cat.boardNames[m.boardIdx] == name {
+			return
+		}
+	}
+	t.Fatalf("board %s not found", name)
+}
+
+func TestSolvePentominoes(t *testing.T) {
+	m := newModel(newCatalog(), filepath.Join(t.TempDir(), "d.yaml"))
+
+	selectSet(m, "5")
+	if n := len(m.selectedPieces()); n != 12 {
+		t.Fatalf("selected %d pieces; want 12", n)
+	}
+	namedBoard(t, m, "6x10")
+	if len(m.cells) != 60 || m.nrows != 6 || m.ncols != 10 {
+		t.Fatalf("board 6x10: got %d cells, %dx%d", len(m.cells), m.nrows, m.ncols)
+	}
+
+	// Default limit is 1
+	press(m, "s")
+	waitDone(t, m)
+	if m.solve.err != nil || len(m.solve.solutions) != 1 {
+		t.Fatalf("got err=%v, %d solutions; want 1 solution", m.solve.err, len(m.solve.solutions))
+	}
+	view := m.View()
+	if !strings.Contains(view, "covering found") {
+		t.Errorf("view missing 'covering found':\n%s", view)
+	}
+
+	// Outline view uses taocp.PolyominoSolutionString
+	press(m, "o")
+	if view := m.View(); !strings.Contains(view, "+---") {
+		t.Errorf("outline view missing outline:\n%s", view)
+	}
+
+	// Limit 10
+	press(m, "L", "enter")
+	waitDone(t, m)
+	if len(m.solve.solutions) != 10 {
+		t.Errorf("limit 10: got %d solutions", len(m.solve.solutions))
+	}
+	press(m, "right", "right")
+	if m.solve.idx != 2 {
+		t.Errorf("solution index = %d; want 2", m.solve.idx)
+	}
+}
+
+func TestAreaMismatch(t *testing.T) {
+	m := newModel(newCatalog(), filepath.Join(t.TempDir(), "d.yaml"))
+	selectSet(m, "5")
+	namedBoard(t, m, "6x10")
+	press(m, " ") // toggle off cell 00
+
+	if !strings.Contains(m.summary(), "area mismatch") {
+		t.Errorf("summary missing mismatch: %s", m.summary())
+	}
+	press(m, "s")
+	if m.solve.running || m.solve.err == nil || !strings.Contains(m.solve.err.Error(), "no covering possible") {
+		t.Errorf("got running=%v err=%v; want area error", m.solve.running, m.solve.err)
+	}
+}
+
+func TestPlaceAndSolve(t *testing.T) {
+	m := newModel(newCatalog(), filepath.Join(t.TempDir(), "d.yaml"))
+	selectSet(m, "1")
+	selectSet(m, "2")
+	selectSet(m, "3")
+	namedBoard(t, m, "3x3")
+
+	// Fix the monomino A (first selected piece) at the center
+	press(m, "down", "right", "p")
+	if !m.placing {
+		t.Fatal("not in placement mode")
+	}
+	press(m, "enter")
+	if got := m.fixed["s1pA"]; len(got) != 1 || got[0] != (taocp.Point{X: 1, Y: 1}) {
+		t.Fatalf("fixed s1pA = %v; want [11]", got)
+	}
+	// Placement advanced to the next piece; leave placement mode
+	press(m, "esc")
+
+	// The domino B can't overlap A
+	press(m, "p")
+	for m.placeable()[m.placeIdx].name != "s2pB" {
+		press(m, "]")
+	}
+	if _, _, valid := m.ghost(); valid {
+		t.Error("ghost overlapping a fixed piece should be invalid")
+	}
+	press(m, "esc")
+
+	// Every covering keeps A in the middle
+	m.solve.limit = 0
+	press(m, "s")
+	waitDone(t, m)
+	if m.solve.err != nil || m.solve.stats.Solutions == 0 {
+		t.Errorf("A at center: err=%v solutions=%d; want > 0", m.solve.err, m.solve.stats.Solutions)
+	}
+	for _, solution := range m.solve.solutions {
+		for _, option := range solution {
+			if option[0] == "s1pA" && option[1] != "11" {
+				t.Errorf("solution places A at %v", option[1:])
+			}
+		}
+	}
+
+	// Move A to a corner
+	m.screen = screenBoard
+	press(m, "u")
+	m.cur = taocp.Point{}
+	press(m, "p", "enter", "esc")
+	press(m, "s")
+	waitDone(t, m)
+	if m.solve.stats.Solutions == 0 {
+		t.Error("A at corner: want solutions")
+	}
+	for _, solution := range m.solve.solutions {
+		for _, option := range solution {
+			if option[0] == "s1pA" && option[1] != "00" {
+				t.Errorf("solution places A at %v", option[1:])
+			}
+		}
+	}
+}
+
+func TestCancel(t *testing.T) {
+	m := newModel(newCatalog(), filepath.Join(t.TempDir(), "d.yaml"))
+	selectSet(m, "1")
+	selectSet(m, "2")
+	selectSet(m, "3")
+	selectSet(m, "4")
+	selectSet(m, "5")
+	namedBoard(t, m, "5x18-1") // slow, per taocp/polyomino_test.go
+	m.solve.limit = 0
+	press(m, "s")
+	if !m.solve.running {
+		t.Fatalf("search not running: %v", m.solve.err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	press(m, "esc")
+	waitDone(t, m)
+	if !errors.Is(m.solve.err, taocp.ErrCancelled) {
+		t.Errorf("err = %v; want ErrCancelled", m.solve.err)
+	}
+	if !strings.Contains(m.View(), "cancelled") {
+		t.Error("view missing 'cancelled'")
+	}
+
+	// Superseding a running search doesn't leak or mix results
+	press(m, "s")
+	gen := m.solve.gen
+	press(m, "s")
+	if m.solve.gen != gen+1 || !m.solve.running {
+		t.Fatalf("second search not started: gen=%d running=%v", m.solve.gen, m.solve.running)
+	}
+	time.Sleep(100 * time.Millisecond)
+	press(m, "esc")
+	waitDone(t, m)
+	if !errors.Is(m.solve.err, taocp.ErrCancelled) {
+		t.Errorf("err = %v; want ErrCancelled", m.solve.err)
+	}
+}
+
+func TestSaveLoadExport(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "design.yaml")
+	m := newModel(newCatalog(), path)
+	selectSet(m, "5")
+	namedBoard(t, m, "9x10-1")
+	m.cur = taocp.Point{X: 0, Y: 1}
+	press(m, "p", "enter", "esc")
+	if len(m.fixed) != 1 {
+		t.Fatalf("fixed = %v", m.fixed)
+	}
+
+	press(m, "ctrl+s")
+	if err := m.save(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), `board: 0[1-9] [1-8][0-9]`) {
+		t.Errorf("saved design:\n%s", data)
+	}
+
+	m2 := newModel(newCatalog(), path)
+	if err := m2.load(); err != nil {
+		t.Fatal(err)
+	}
+	if m2.nrows != m.nrows || m2.ncols != m.ncols || len(m2.cells) != len(m.cells) ||
+		len(m2.selectedPieces()) != 12 || len(m2.fixed) != 1 {
+		t.Errorf("reloaded design differs: %dx%d cells=%d pieces=%d fixed=%v",
+			m2.nrows, m2.ncols, len(m2.cells), len(m2.selectedPieces()), m2.fixed)
+	}
+
+	xccPath, err := m2.export()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(xccPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var xc taocp.ExactCoverYaml
+	if err := yaml.Unmarshal(data, &xc); err != nil {
+		t.Fatal(err)
+	}
+	if len(xc.Items) != 12+89 {
+		t.Errorf("exported %d items; want %d", len(xc.Items), 12+89)
+	}
+
+	// Bad designs are rejected and leave the model unchanged
+	os.WriteFile(path, []byte("rows: 3\ncols: 3\nboard: '[0-2][0-2]'\npieces: [s9pQ]\n"), 0o644)
+	if err := m2.load(); err == nil {
+		t.Error("unknown piece: expected error")
+	}
+	if len(m2.cells) != len(m.cells) {
+		t.Error("failed load changed the model")
+	}
+}

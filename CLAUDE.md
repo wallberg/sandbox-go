@@ -12,7 +12,7 @@ Boolean basics, permutations, dancing links / exact cover, SAT, CSP). Module pat
 ## Commands
 
 Uses [Task](https://taskfile.dev) (`Taskfile.yaml`) as the primary build tool. It only covers
-`./cmd/taocp ./graph ./math ./sgb ./slice ./sortx ./taocp` (i.e. not `golang/`, `cmd/sat_rand`,
+`./cmd/polytui ./cmd/taocp ./graph ./math ./sgb ./slice ./sortx ./taocp` (i.e. not `golang/`, `cmd/sat_rand`,
 `cmd/actor_rpc`, `cmd/test`, `samples/`).
 
 ```sh
@@ -84,6 +84,11 @@ files move.
   (or `-i`) and write YAML/compact results to stdout (or `-o`); mirrors the options structs in
   the underlying `taocp` package (e.g. `xccCommand` mirrors `taocp.XCCOptions`).
   Sample input: `samples/7.2.2.2-sat-as-covering.yaml`.
+- **`cmd/polytui/`** — interactive Bubble Tea TUI (`polytui [design.yaml]`) for polyomino
+  packing: select pieces, draw/edit a board (or load a named board), pre-place pieces, and run
+  `taocp.XCC` in a cancellable goroutine. Builds problems with `taocp.PolyominoProblem` and uses
+  the `ExactCoverStats.Cancel`/`ProgressFunc` hooks. Designs save as YAML using the placement
+  pair format (`Polyomino.PairsString`); ctrl+e exports `taocp xcc` input.
 - **`cmd/sat_rand/`**, **`cmd/actor_rpc/`**, **`cmd/test/`** — standalone experiment mains, not
   wired into the `taocp` CLI or the Taskfile package list.
 

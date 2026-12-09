@@ -1,7 +1,7 @@
 version: '3'
 
 vars:
-  GOPACKAGES: ./cmd/taocp ./graph ./math ./sgb ./slice ./sortx ./taocp
+  GOPACKAGES: ./cmd/polytui ./cmd/taocp ./graph ./math ./sgb ./slice ./sortx ./taocp
 
 tasks:
 
