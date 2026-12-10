@@ -35,7 +35,9 @@ type solveState struct {
 	idx       int // solution being viewed
 	limit     int
 	outline   bool
-	started   bool // a search has been run
+	started   bool   // a search has been run, or a solution loaded
+	loaded    bool   // the solution was loaded from the design file
+	design    []byte // the design (designData(false)) the solutions belong to
 }
 
 // solveMsg is sent from the solver goroutine (or the ticker) to Update
@@ -89,9 +91,9 @@ func (m *model) cancelSolve() {
 	}
 }
 
-// startSolve starts a new XCC search in a goroutine
-func (m *model) startSolve() tea.Cmd {
-	// Supersede any running search; drain its messages so it can finish
+// stopSolve cancels any running search, draining its messages so it can
+// finish
+func (m *model) stopSolve() {
 	if m.solve.running {
 		old := m.solve.msgs
 		go func() {
@@ -100,11 +102,18 @@ func (m *model) startSolve() tea.Cmd {
 		}()
 	}
 	m.cancelSolve()
+}
+
+// startSolve starts a new XCC/MCC search in a goroutine
+func (m *model) startSolve() tea.Cmd {
+	m.stopSolve()
 
 	s := &m.solve
 	s.gen++
 	s.running = false
 	s.started = true
+	s.loaded = false
+	s.design = nil
 	s.solutions = nil
 	s.stats = taocp.ExactCoverStats{}
 	s.err = nil
@@ -127,6 +136,7 @@ func (m *model) startSolve() tea.Cmd {
 		s.algo = "MCC"
 	}
 	s.items, s.secondary = items, secondary
+	s.design, _ = m.designData(false)
 	s.running = true
 	s.start = time.Now()
 	s.cancel = make(chan struct{})
@@ -266,6 +276,8 @@ func (m *model) viewSolve() (string, string) {
 		status = warnStyle.Render("cancelled")
 	case s.err != nil:
 		status = errStyle.Render(s.err.Error())
+	case s.loaded:
+		status = okStyle.Render("solution loaded from " + m.path)
 	case s.stats.Solutions == 0:
 		status = errStyle.Render("no covering exists")
 	case s.limit > 0 && s.stats.Solutions >= s.limit:

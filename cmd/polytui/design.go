@@ -25,6 +25,51 @@ type designFile struct {
 	Pieces   []string          `yaml:"pieces,flow"`
 	Counts   map[string]string `yaml:"counts,omitempty"`
 	Fixed    map[string]string `yaml:"fixed,omitempty"`
+	Solution *solutionFile     `yaml:"solution,omitempty"`
+}
+
+// solutionFile is the saved form of the solution being viewed. Placements are
+// "<piece> <cells>", with cells in placement pair format, and are read back by
+// load; the outline is for reading only.
+type solutionFile struct {
+	Placements []string `yaml:"placements"`
+	Outline    string   `yaml:"outline"`
+}
+
+// currentSolution returns the solution being viewed on the Solve screen, if it
+// belongs to the current design
+func (m *model) currentSolution() [][]string {
+	s := &m.solve
+	if len(s.solutions) == 0 || s.design == nil {
+		return nil
+	}
+	if data, err := m.designData(false); err != nil || !bytes.Equal(data, s.design) {
+		return nil
+	}
+	return s.solutions[s.idx]
+}
+
+// solutionData returns the saved form of a solution
+func (m *model) solutionData(solution [][]string) *solutionFile {
+	sf := &solutionFile{}
+	for _, option := range solution {
+		var cells taocp.Polyomino
+		for _, item := range option[1:] {
+			if p, err := taocp.ParsePoint(item); err == nil {
+				cells = append(cells, p)
+			}
+		}
+		sf.Placements = append(sf.Placements, option[0]+" "+cells.PairsString())
+	}
+	sort.Strings(sf.Placements)
+
+	items := append(append([]string{}, m.solve.items...), m.solve.secondary...)
+	outline, err := taocp.PolyominoSolutionString(items, solution)
+	if err != nil {
+		outline = err.Error()
+	}
+	sf.Outline = outline
+	return sf
 }
 
 // parseCount parses a piece multiplicity, "n" or "u..v"
@@ -62,8 +107,9 @@ func (m *model) sortedCells(cells taocp.Pointset) taocp.Polyomino {
 	return po
 }
 
-// designData returns the design in its saved form
-func (m *model) designData() ([]byte, error) {
+// designData returns the design in its saved form, including the solution
+// being viewed if withSolution is true and it belongs to the design
+func (m *model) designData(withSolution bool) ([]byte, error) {
 	d := designFile{
 		Rows:  m.nrows,
 		Cols:  m.ncols,
@@ -87,6 +133,11 @@ func (m *model) designData() ([]byte, error) {
 			d.Fixed[name] = cells.PairsString()
 		}
 	}
+	if withSolution {
+		if solution := m.currentSolution(); solution != nil {
+			d.Solution = m.solutionData(solution)
+		}
+	}
 
 	data, err := yaml.Marshal(d)
 	if err != nil {
@@ -97,26 +148,28 @@ func (m *model) designData() ([]byte, error) {
 
 // markSaved records the current design as the last saved or loaded one
 func (m *model) markSaved() {
-	m.saved, _ = m.designData()
+	m.saved, _ = m.designData(false)
 }
 
 // dirty reports whether the design has changed since it was last saved or
 // loaded
 func (m *model) dirty() bool {
-	data, err := m.designData()
+	data, err := m.designData(false)
 	return err != nil || !bytes.Equal(data, m.saved)
 }
 
-func (m *model) save() error {
-	data, err := m.designData()
+// save writes the design, and the solution being viewed if it belongs to the
+// design, to m.path. It returns whether a solution was written.
+func (m *model) save() (bool, error) {
+	data, err := m.designData(true)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := os.WriteFile(m.path, data, 0o644); err != nil {
-		return err
+		return false, err
 	}
-	m.saved = data
-	return nil
+	m.markSaved()
+	return m.currentSolution() != nil, nil
 }
 
 // load replaces the current design with the one in m.path; on error the
@@ -219,11 +272,52 @@ func (m *model) load() error {
 		fixed[name] = po
 	}
 
+	var solution [][]string
+	if d.Solution != nil {
+		for _, placement := range d.Solution.Placements {
+			name, pairs, _ := strings.Cut(strings.TrimSpace(placement), " ")
+			if !selected[name] {
+				return fmt.Errorf("%s: solution piece %q is not in pieces", m.path, name)
+			}
+			po, err := taocp.ParsePlacementPairs(strings.TrimSpace(pairs))
+			if err != nil {
+				return fmt.Errorf("%s: solution %s: %w", m.path, name, err)
+			}
+			if len(po) != m.cat.byName[name].size {
+				return fmt.Errorf("%s: solution %s has %d cells; want %d", m.path, name, len(po), m.cat.byName[name].size)
+			}
+			option := []string{name}
+			for _, p := range po {
+				if !cells[p] {
+					return fmt.Errorf("%s: solution %s cell %c%c is not on the board", m.path, name, coords[p.X], coords[p.Y])
+				}
+				option = append(option, string([]byte{coords[p.X], coords[p.Y]}))
+			}
+			solution = append(solution, option)
+		}
+	}
+
 	m.nrows, m.ncols = d.Rows, d.Cols
 	m.cells, m.optional, m.selected, m.counts, m.fixed = cells, optional, selected, counts, fixed
 	m.boardIdx = -1
 	m.cur = taocp.Point{}
 	m.markSaved()
+
+	// Show the saved solution on the Solve screen
+	m.stopSolve()
+	m.solve = solveState{gen: m.solve.gen + 1, limit: m.solve.limit, outline: m.solve.outline}
+	if solution != nil {
+		s := &m.solve
+		s.items, _, _, s.secondary, _ = m.problem()
+		s.algo = "XCC"
+		if m.needsMCC() {
+			s.algo = "MCC"
+		}
+		s.solutions = [][][]string{solution}
+		s.stats.Solutions = 1
+		s.started, s.loaded = true, true
+		s.design = m.saved
+	}
 	return nil
 }
 

@@ -222,8 +222,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.screen = (m.screen + 2) % 3
 			return m, nil
 		case "ctrl+s":
-			if err := m.save(); err != nil {
+			if withSolution, err := m.save(); err != nil {
 				m.setError(err)
+			} else if withSolution {
+				m.setStatus("saved " + m.path + " with solution " + itoa(m.solve.idx+1))
 			} else {
 				m.setStatus("saved " + m.path)
 			}

@@ -68,13 +68,16 @@ clearing keys (`c`, `n`/`N`, `U`) ask for confirmation when they would discard w
 | `+` `-` / `>` `<` | Board screen: add / remove board rows / columns |
 | `p`, `u` | pre-place a piece, unfix the piece under the cursor |
 | `s` | solve; `esc` cancels, `←`/`→` steps through solutions, `L` changes the solution limit, `o` toggles the outline view |
-| `ctrl+s` / `ctrl+o` | save / reload the design file |
+| `ctrl+s` / `ctrl+o` | save (with the solution being viewed) / reload the design file |
 | `ctrl+e` | export the problem as `taocp xcc` input (`design.xcc.yaml`), or `taocp mcc` input (`design.mcc.yaml`) when pieces have counts |
 | `q` | quit |
 
 Designs are saved as YAML. The board, optional cells and fixed pieces use the same placement-pair
 notation as `polyominoes.yaml`, so a board can be copied into its `boards:` section. Piece counts
-other than 1 are saved as `counts`, e.g. `{s1pA: '0..3', s3pC: '2'}`.
+other than 1 are saved as `counts`, e.g. `{s1pA: '0..3', s3pC: '2'}`. `ctrl+s` also saves the
+solution being viewed, as long as the design hasn't changed since it was found, as a `solution:`
+with each piece's `placements` and the `outline` drawing; reopening the design shows it on the
+Solve screen.
 
 ```yaml
 rows: 5

@@ -247,7 +247,7 @@ func TestSaveLoadExport(t *testing.T) {
 	}
 
 	press(m, "ctrl+s")
-	if err := m.save(); err != nil {
+	if _, err := m.save(); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(path)
@@ -556,7 +556,7 @@ func TestMultiSaveLoadExport(t *testing.T) {
 		t.Fatalf("fixed = %v", m.fixed)
 	}
 
-	if err := m.save(); err != nil {
+	if _, err := m.save(); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(path)
@@ -598,5 +598,118 @@ func TestMultiSaveLoadExport(t *testing.T) {
 		if err := m2.load(); err == nil {
 			t.Errorf("count %q: expected error", bad)
 		}
+	}
+}
+
+func TestSaveSolution(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.yaml")
+	m := newModel(newCatalog(), path)
+	selectSet(m, "5")
+	namedBoard(t, m, "6x10")
+
+	// Save the second of 10 solutions
+	m.screen = screenSolve
+	press(m, "L", "enter")
+	waitDone(t, m)
+	press(m, "right")
+	viewed := m.solve.solutions[1]
+	withSolution, err := m.save()
+	if err != nil || !withSolution {
+		t.Fatalf("save: withSolution=%v err=%v", withSolution, err)
+	}
+	if m.dirty() {
+		t.Error("dirty after save")
+	}
+
+	var d designFile
+	data, _ := os.ReadFile(path)
+	if err := yaml.Unmarshal(data, &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Solution == nil || len(d.Solution.Placements) != 12 {
+		t.Fatalf("saved solution: %+v\n%s", d.Solution, data)
+	}
+	want, _ := taocp.PolyominoSolutionString(m.solve.items, viewed)
+	if d.Solution.Outline != want {
+		t.Errorf("saved outline:\n%s\nwant:\n%s", d.Solution.Outline, want)
+	}
+
+	// Reloading shows the saved solution
+	m2 := newModel(newCatalog(), path)
+	if err := m2.load(); err != nil {
+		t.Fatal(err)
+	}
+	if !m2.solve.loaded || len(m2.solve.solutions) != 1 || m2.dirty() {
+		t.Fatalf("reloaded: loaded=%v solutions=%d dirty=%v", m2.solve.loaded, len(m2.solve.solutions), m2.dirty())
+	}
+	m2.screen = screenSolve
+	press(m2, "o")
+	if view := m2.View(); !strings.Contains(view, "solution loaded") || !strings.Contains(view, want) {
+		t.Errorf("reloaded view:\n%s", view)
+	}
+
+	// Saving again keeps it; once the design changes it is dropped
+	if withSolution, _ := m2.save(); !withSolution {
+		t.Error("resave: solution dropped")
+	}
+	data2, _ := os.ReadFile(path)
+	if string(data2) != string(data) {
+		t.Errorf("resave changed the file:\n%s\nwas:\n%s", data2, data)
+	}
+	m2.screen = screenBoard
+	press(m2, " ")
+	if withSolution, _ := m2.save(); withSolution {
+		t.Error("changed design: solution saved")
+	}
+	data, _ = os.ReadFile(path)
+	if strings.Contains(string(data), "solution:") {
+		t.Errorf("changed design saved a solution:\n%s", data)
+	}
+
+	// Bad placements are rejected
+	for _, bad := range []string{"s5pX [13]1 2[0-2]", "s4pE 0[0-3]", "s5pX 0[0-5]", "s5pX z[0-4]"} {
+		os.WriteFile(path, []byte("rows: 6\ncols: 10\nboard: '[0-5][0-9]'\npieces: [s5pX]\nsolution:\n  placements: ['"+bad+"']\n"), 0o644)
+		err := m2.load()
+		if bad == "s5pX [13]1 2[0-2]" {
+			if err != nil {
+				t.Errorf("placement %q: %v", bad, err)
+			}
+		} else if err == nil {
+			t.Errorf("placement %q: expected error", bad)
+		}
+	}
+}
+
+func TestSaveMultiSolution(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.yaml")
+	m := newModel(newCatalog(), path)
+
+	// Monomino x2 on 1x2 with one fixed: the "@" item is not saved
+	pieceCursor(t, m, "s1pA")
+	press(m, "+", ">")
+	m.screen = screenBoard
+	m.resize(1, 2)
+	press(m, "a", "p", "enter", "esc")
+	press(m, "s")
+	waitDone(t, m)
+	if m.solve.algo != "MCC" || len(m.solve.solutions) != 1 {
+		t.Fatalf("algo=%s solutions=%d err=%v", m.solve.algo, len(m.solve.solutions), m.solve.err)
+	}
+	if _, err := m.save(); err != nil {
+		t.Fatal(err)
+	}
+	var d designFile
+	data, _ := os.ReadFile(path)
+	yaml.Unmarshal(data, &d)
+	if d.Solution == nil || !slices.Equal(d.Solution.Placements, []string{"s1pA 00", "s1pA 01"}) {
+		t.Fatalf("saved solution:\n%s", data)
+	}
+
+	m2 := newModel(newCatalog(), path)
+	if err := m2.load(); err != nil {
+		t.Fatal(err)
+	}
+	if withSolution, _ := m2.save(); !withSolution {
+		t.Error("reloaded MCC solution not resaved")
 	}
 }
