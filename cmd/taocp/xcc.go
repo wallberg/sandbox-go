@@ -132,7 +132,9 @@ func (command xccCommand) Execute(args []string) error {
 			if command.PolyominoCompact {
 				render = taocp.PolyominoSolutionCompactString
 			}
-			board, err := render(xcYaml.Items, solution)
+			// Optional board cells are secondary items
+			cells := append(append([]string{}, xcYaml.Items...), xcYaml.SItems...)
+			board, err := render(cells, solution)
 			if err != nil {
 				return err
 			}

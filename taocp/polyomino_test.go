@@ -654,3 +654,131 @@ func TestPolyominoPairsString(t *testing.T) {
 		}
 	}
 }
+
+// countMCC counts the solutions of an MCC problem, failing on error
+func countMCC(t *testing.T, items []string, mults [][2]int, options [][]string, secondary []string) (count int) {
+	t.Helper()
+	for _, err := range MCC(items, mults, options, secondary, nil) {
+		if err != nil {
+			t.Fatalf("MCC: unexpected error: %v", err)
+		}
+		count++
+	}
+	return count
+}
+
+func TestPolyominoMultiProblem(t *testing.T) {
+
+	monomino := polyominoPieces("1")[0]
+	domino := polyominoPieces("2")[0]
+	row := func(n int) (board Polyomino) {
+		for y := range n {
+			board = append(board, Point{X: 0, Y: y})
+		}
+		return board
+	}
+
+	// Four copies of the monomino cover 2x2 in exactly one way
+	piece := monomino
+	piece.Count = [2]int{4, 4}
+	items, mults, options, secondary, err := PolyominoMultiProblem(PolyominoSets.Boards["2x2"].Placements[0], nil, []PolyominoPiece{piece})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countMCC(t, items, mults, options, secondary); got != 1 {
+		t.Errorf("4 monominoes on 2x2: got %d solutions; want 1", got)
+	}
+
+	// Optional cells are secondary items, so XCC can pack
+	for _, c := range []struct {
+		optional Pointset
+		want     int
+	}{
+		{Pointset{{X: 0, Y: 0}: true}, 1},
+		{Pointset{{X: 0, Y: 0}: true, {X: 0, Y: 2}: true}, 2},
+	} {
+		items, mults, options, secondary, err := PolyominoMultiProblem(row(3), c.optional, []PolyominoPiece{domino})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(secondary) != len(c.optional) || len(items) != len(mults) {
+			t.Errorf("optional %v: items %v mults %v secondary %v", c.optional, items, mults, secondary)
+		}
+		if got := countXCC(t, items, options, secondary); got != c.want {
+			t.Errorf("domino on 1x3, optional %v: got %d solutions; want %d", c.optional, got, c.want)
+		}
+		if got := countMCC(t, items, mults, options, secondary); got != c.want {
+			t.Errorf("domino on 1x3 (MCC), optional %v: got %d solutions; want %d", c.optional, got, c.want)
+		}
+	}
+
+	// A fixed copy is forced by the "<name>@" item; the other copies are free
+	piece = monomino
+	piece.Count = [2]int{2, 2}
+	piece.Fixed = Polyomino{{X: 0, Y: 0}}
+	items, mults, options, secondary, err = PolyominoMultiProblem(row(2), nil, []PolyominoPiece{piece})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(items, []string{"s1pA", "s1pA@", "00", "01"}) {
+		t.Errorf("fixed with count: items %v", items)
+	}
+	var solutions [][][]string
+	for solution, err := range MCC(items, mults, options, secondary, nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		solutions = append(solutions, solution)
+	}
+	if len(solutions) != 1 {
+		t.Fatalf("fixed monomino x2 on 1x2: got %d solutions; want 1", len(solutions))
+	}
+	if s, err := PolyominoSolutionCompactString(items, solutions[0]); err != nil || s != "AA" {
+		t.Errorf("fixed monomino x2: got %q, %v; want \"AA\"", s, err)
+	}
+
+	// Too few copies to cover the board
+	piece.Count = [2]int{1, 2}
+	items, mults, options, secondary, _ = PolyominoMultiProblem(row(3), nil, []PolyominoPiece{piece})
+	if got := countMCC(t, items, mults, options, secondary); got != 0 {
+		t.Errorf("at most 2 monominoes on 1x3: got %d solutions; want 0", got)
+	}
+
+	// Uncovered optional cells are drawn as '.'
+	items, _, options, secondary, _ = PolyominoMultiProblem(row(3), Pointset{{X: 0, Y: 0}: true}, []PolyominoPiece{domino})
+	for solution := range XCC(items, options, secondary, nil, nil) {
+		if s, err := PolyominoSolutionCompactString(append(items, secondary...), solution); err != nil || s != ".BB" {
+			t.Errorf("domino with optional cell: got %q, %v; want \".BB\"", s, err)
+		}
+	}
+
+	// Any subset of the pentominoes; 6x10 needs all of them
+	pieces := polyominoPieces("5")
+	for i := range pieces {
+		pieces[i].Count = [2]int{0, 1}
+	}
+	items, mults, options, secondary, err = PolyominoMultiProblem(PolyominoSets.Boards["6x10"].Placements[0], nil, pieces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for solution, err := range MCC(items, mults, options, secondary, nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(solution) != 12 {
+			t.Errorf("pentominoes 0..1 on 6x10: solution uses %d pieces; want 12", len(solution))
+		}
+		break
+	}
+
+	// Invalid counts and PolyominoProblem with counts are errors
+	piece = monomino
+	piece.Count = [2]int{2, 1}
+	if _, _, _, _, err := PolyominoMultiProblem(row(2), nil, []PolyominoPiece{piece}); err == nil {
+		t.Error("count {2, 1}: expected error")
+	}
+	piece.Count = [2]int{0, 1}
+	if _, _, _, err := PolyominoProblem(row(2), []PolyominoPiece{piece}); err == nil {
+		t.Error("PolyominoProblem with count: expected error")
+	}
+}

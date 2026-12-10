@@ -285,11 +285,20 @@ func BasePlacements(first Polyomino, transform bool) []Polyomino {
 	return placements
 }
 
-// PolyominoPiece is one piece of a PolyominoProblem.
+// PolyominoPiece is one piece of a PolyominoProblem or PolyominoMultiProblem.
 type PolyominoPiece struct {
 	Name       string      // primary item name, e.g. "s5pP"; the character after the last 'p' is its display label
 	Placements []Polyomino // base placements (rotations/reflections), each translated to the origin
-	Fixed      Polyomino   // when non-empty, the piece is pre-placed on exactly these board cells
+	Fixed      Polyomino   // when non-empty, one copy of the piece is pre-placed on exactly these board cells
+	Count      [2]int      // multiplicity {u, v}: the piece is used between u and v times; the zero value means {1, 1}
+}
+
+// count returns the piece multiplicity, defaulting to {1, 1}
+func (piece PolyominoPiece) count() [2]int {
+	if piece.Count == [2]int{} {
+		return [2]int{1, 1}
+	}
+	return piece.Count
 }
 
 // PolyominoProblem generates items, options, and secondary items for an exact
@@ -297,7 +306,31 @@ type PolyominoPiece struct {
 // piece with Fixed cells contributes the single option for that placement.
 // Board points must have coordinates in [0, 62) so they can be encoded as
 // two-character cell items.
+//
+// Not a TAOCP implementation.
 func PolyominoProblem(board Polyomino, pieces []PolyominoPiece) (items []string, options [][]string, secondary []string, err error) {
+	for _, piece := range pieces {
+		if piece.count() != [2]int{1, 1} {
+			return nil, nil, nil, fmt.Errorf("piece %s has count %v; use PolyominoMultiProblem", piece.Name, piece.Count)
+		}
+	}
+	items, _, options, secondary, err = PolyominoMultiProblem(board, nil, pieces)
+	return items, options, secondary, err
+}
+
+// PolyominoMultiProblem generates an MCC problem (Algorithm M, §7.2.2.1) for
+// packing the given pieces on an arbitrary board. Each piece is used between
+// Count[0] and Count[1] times. Board cells in optional may be left uncovered:
+// they become secondary items, so a problem whose multiplicities are all
+// {1, 1} can still be solved by XCC (Algorithm C).
+//
+// A Fixed piece with count {1, 1} contributes the single option for that
+// placement, as in PolyominoProblem. With any other count, the fixed copy is
+// forced by an extra primary item "<name>@" which only the fixed option
+// contains, leaving the other copies free.
+//
+// Not a TAOCP implementation.
+func PolyominoMultiProblem(board Polyomino, optional Pointset, pieces []PolyominoPiece) (items []string, multiplicities [][2]int, options [][]string, secondary []string, err error) {
 
 	cellItem := func(point Point) string {
 		return fmt.Sprintf("%c%c", valueMap[point.X], valueMap[point.Y])
@@ -305,22 +338,38 @@ func PolyominoProblem(board Polyomino, pieces []PolyominoPiece) (items []string,
 
 	// Add the piece items
 	for _, piece := range pieces {
+		count := piece.count()
+		if count[0] < 0 || count[1] < 1 || count[0] > count[1] {
+			return nil, nil, nil, nil, fmt.Errorf("piece %s: invalid count %v", piece.Name, count)
+		}
 		items = append(items, piece.Name)
+		multiplicities = append(multiplicities, count)
+		if len(piece.Fixed) > 0 && count != [2]int{1, 1} {
+			items = append(items, piece.Name+"@")
+			multiplicities = append(multiplicities, [2]int{1, 1})
+		}
 	}
 
 	// Add the board items
+	secondary = []string{}
 	cells := make(Pointset)
 	for _, point := range board {
 		if point.X < 0 || point.X >= len(valueMap) || point.Y < 0 || point.Y >= len(valueMap) {
-			return nil, nil, nil, fmt.Errorf("board point %v out of range [0, %d)", point, len(valueMap))
+			return nil, nil, nil, nil, fmt.Errorf("board point %v out of range [0, %d)", point, len(valueMap))
 		}
-		if !cells[point] {
+		if cells[point] {
+			continue
+		}
+		cells[point] = true
+		if optional[point] {
+			secondary = append(secondary, cellItem(point))
+		} else {
 			items = append(items, cellItem(point))
-			cells[point] = true
+			multiplicities = append(multiplicities, [2]int{1, 1})
 		}
 	}
 	if len(cells) == 0 {
-		return items, options, []string{}, nil
+		return items, multiplicities, options, secondary, nil
 	}
 	xMinBoard, yMinBoard, xMaxBoard, yMaxBoard := minmax(board)
 
@@ -328,17 +377,22 @@ func PolyominoProblem(board Polyomino, pieces []PolyominoPiece) (items []string,
 	options = make([][]string, 0)
 	for _, piece := range pieces {
 
-		// A pre-placed piece has exactly one option
+		// A pre-placed piece copy has exactly one option
 		if len(piece.Fixed) > 0 {
 			option := []string{piece.Name}
+			if piece.count() != [2]int{1, 1} {
+				option = append(option, piece.Name+"@")
+			}
 			for _, point := range piece.Fixed {
 				if !cells[point] {
-					return nil, nil, nil, fmt.Errorf("piece %s fixed point %v is not on the board", piece.Name, point)
+					return nil, nil, nil, nil, fmt.Errorf("piece %s fixed point %v is not on the board", piece.Name, point)
 				}
 				option = append(option, cellItem(point))
 			}
 			options = append(options, option)
-			continue
+			if piece.count()[1] == 1 {
+				continue
+			}
 		}
 
 		// Iterate over each shape base placement
@@ -371,7 +425,7 @@ func PolyominoProblem(board Polyomino, pieces []PolyominoPiece) (items []string,
 		}
 	}
 
-	return items, options, []string{}, nil
+	return items, multiplicities, options, secondary, nil
 }
 
 // Polyominoes uses the list of piece shape set names and the board shape name
@@ -416,7 +470,9 @@ type polyominoGrid struct {
 }
 
 // newPolyominoGrid builds a polyominoGrid from the XCC items and a solution.
-// Each option is labeled by the shape name in its s<set>p<shape> item.
+// Each option is labeled by the shape name in its s<set>p<shape> item. Items
+// should include any secondary (optional) board cells; non-cell items in
+// options are ignored.
 func newPolyominoGrid(items []string, solution [][]string) (*polyominoGrid, error) {
 
 	// Find the board cells among the items; piece items fail to parse
@@ -459,7 +515,7 @@ func newPolyominoGrid(items []string, solution [][]string) (*polyominoGrid, erro
 		for _, item := range option[1:] {
 			point, err := ParsePoint(item)
 			if err != nil {
-				return nil, err
+				continue // not a cell, e.g. the "<name>@" item of a fixed piece
 			}
 			if point.X < xMin || point.X > xMax || point.Y < yMin || point.Y > yMax {
 				return nil, fmt.Errorf("point '%s' is outside the board", item)
@@ -507,7 +563,9 @@ func joinTrimmed(lines [][]byte) string {
 // generated by Polyominoes as a 2D letter grid, one character per board cell
 // showing the name of the shape covering it. Uncovered board cells are shown as
 // '.' and positions outside the board as ' '. Rows are X values and columns are
-// Y values. Not a TAOCP implementation; a display helper only.
+// Y values. Pass secondary items along with items so optional board cells
+// (PolyominoMultiProblem) are drawn. Not a TAOCP implementation; a display
+// helper only.
 func PolyominoSolutionCompactString(items []string, solution [][]string) (string, error) {
 	g, err := newPolyominoGrid(items, solution)
 	if err != nil {
@@ -529,7 +587,9 @@ func PolyominoSolutionCompactString(items []string, solution [][]string) (string
 // Polyominoes as a 2D board with shape outlines drawn using '+', '-', and '|',
 // and the name of the shape covering each cell inside it. Uncovered board cells
 // are shown as '.' and positions outside the board as ' '. Rows are X values
-// and columns are Y values. Not a TAOCP implementation; a display helper only.
+// and columns are Y values. Pass secondary items along with items so optional
+// board cells (PolyominoMultiProblem) are drawn. Not a TAOCP implementation; a
+// display helper only.
 func PolyominoSolutionString(items []string, solution [][]string) (string, error) {
 	g, err := newPolyominoGrid(items, solution)
 	if err != nil {

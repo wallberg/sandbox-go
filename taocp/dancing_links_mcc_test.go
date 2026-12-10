@@ -1,6 +1,7 @@
 package taocp
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"reflect"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func sortSolutions(solutions [][][]string) {
@@ -358,5 +360,59 @@ func TestExercise_7221_69(t *testing.T) {
 		if count != c.count {
 			t.Errorf("Got %d solutions for %v; want %d", count, c.multiplicities, c.count)
 		}
+	}
+}
+
+func TestMCCCancel(t *testing.T) {
+
+	// Pentominoes, each used 0..1 times, on 8x8 has no solution
+	pieces := polyominoPieces("5")
+	for i := range pieces {
+		pieces[i].Count = [2]int{0, 1}
+	}
+	items, mults, options, secondary, err := PolyominoMultiProblem(PolyominoSets.Boards["8x8"].Placements[0], nil, pieces)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cancel := make(chan struct{})
+	progressCalls := 0
+	stats := &ExactCoverStats{
+		Progress: true,
+		Delta:    10000,
+		Cancel:   cancel,
+		ProgressFunc: func(s ExactCoverStats) {
+			progressCalls++
+			if s.Nodes >= 50000 && progressCalls < 1000 {
+				close(cancel)
+				progressCalls = 1000
+			}
+		},
+	}
+
+	start := time.Now()
+	gotErr := false
+	for solution, err := range MCC(items, mults, options, secondary, stats) {
+		if err != nil {
+			if !errors.Is(err, ErrCancelled) {
+				t.Fatalf("MCC: got error %v; want ErrCancelled", err)
+			}
+			gotErr = true
+			continue
+		}
+		t.Fatalf("MCC: unexpected solution %v", solution)
+	}
+
+	if !gotErr {
+		t.Error("MCC: expected ErrCancelled")
+	}
+	if progressCalls < 1000 {
+		t.Errorf("ProgressFunc never reached 50000 nodes (%d calls)", progressCalls)
+	}
+	if stats.Nodes > 50000+2*cancelCheckInterval+10000 {
+		t.Errorf("search continued to %d nodes after cancel", stats.Nodes)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Errorf("cancelled search took %v", elapsed)
 	}
 }

@@ -315,6 +315,11 @@ func MCC(items []string, multiplicities [][2]int, options [][]string,
 
 		showProgress := func() {
 
+			if stats.ProgressFunc != nil {
+				stats.ProgressFunc(stats.snapshot())
+				return
+			}
+
 			if debug && stats.Verbosity > 0 {
 				dump()
 			}
@@ -654,6 +659,11 @@ func MCC(items []string, multiplicities [][2]int, options [][]string,
 			stats.Levels[level]++
 			stats.Nodes++
 
+			if stats.cancelled() {
+				yield(nil, ErrCancelled)
+				return
+			}
+
 			if progress {
 				if level > stats.MaxLevel {
 					stats.MaxLevel = level
@@ -772,6 +782,11 @@ func MCC(items []string, multiplicities [][2]int, options [][]string,
 
 		if stats != nil {
 			stats.Nodes++
+
+			if stats.cancelled() {
+				yield(nil, ErrCancelled)
+				return
+			}
 		}
 
 		// Uncommit each of the items in this option
