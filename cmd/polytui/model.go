@@ -101,11 +101,13 @@ type model struct {
 
 	// Pieces screen
 	selected map[string]bool
+	counts   map[string][2]int // piece multiplicities {u, v}, when not {1, 1}
 	pcursor  int
 
 	// Board screen
 	nrows, ncols int
 	cells        taocp.Pointset
+	optional     taocp.Pointset // cells which may be left uncovered; a subset of cells
 	cur          taocp.Point
 	visual       bool
 	anchor       taocp.Point
@@ -164,9 +166,11 @@ func newModel(cat *catalog, path string) *model {
 		path:     path,
 		screen:   screenPieces,
 		selected: make(map[string]bool),
+		counts:   make(map[string][2]int),
 		nrows:    6,
 		ncols:    10,
 		cells:    make(taocp.Pointset),
+		optional: make(taocp.Pointset),
 		boardIdx: -1,
 		fixed:    make(map[string]taocp.Polyomino),
 		solve:    solveState{limit: 1},
@@ -234,10 +238,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return nil
 			})
 		case "ctrl+e":
-			if path, err := m.export(); err != nil {
+			if path, command, err := m.export(); err != nil {
 				m.setError(err)
 			} else {
-				m.setStatus("exported XCC problem to " + path + "; try: taocp xcc -y -i " + path)
+				try := "taocp " + command + " -i " + path
+				if command == "xcc" {
+					try = "taocp xcc -y -i " + path
+				}
+				m.setStatus("exported " + strings.ToUpper(command) + " problem to " + path + "; try: " + try)
 			}
 			return m, nil
 		case "s":
@@ -345,27 +353,85 @@ func (m *model) selectedPieces() []*pieceInfo {
 	return pieces
 }
 
-// pieceArea is the total number of cells in the selected pieces
-func (m *model) pieceArea() int {
-	area := 0
-	for _, p := range m.selectedPieces() {
-		area += p.size
+// count returns the multiplicity {u, v} of a piece
+func (m *model) count(name string) [2]int {
+	if c, ok := m.counts[name]; ok {
+		return c
 	}
-	return area
+	return [2]int{1, 1}
+}
+
+// needsMCC reports whether any selected piece has a multiplicity other than
+// {1, 1}, requiring MCC (Algorithm M) instead of XCC (Algorithm C)
+func (m *model) needsMCC() bool {
+	for _, p := range m.selectedPieces() {
+		if m.count(p.name) != [2]int{1, 1} {
+			return true
+		}
+	}
+	return false
+}
+
+// pieceArea is the range of cells the selected pieces can cover, counting each
+// piece between u and v times (and a fixed piece at least once)
+func (m *model) pieceArea() (lo, hi int) {
+	for _, p := range m.selectedPieces() {
+		c := m.count(p.name)
+		u := c[0]
+		if _, ok := m.fixed[p.name]; ok {
+			u = max(u, 1)
+		}
+		lo += u * p.size
+		hi += c[1] * p.size
+	}
+	return lo, hi
+}
+
+// areaCheck returns whether a covering is possible on area grounds and a
+// description of the piece and board areas
+func (m *model) areaCheck() (bool, string) {
+	lo, hi := m.pieceArea()
+	opt := len(m.optional)
+	req := len(m.cells) - opt
+
+	if lo == hi && opt == 0 {
+		if lo == req {
+			return true, "areas match"
+		}
+		return false, "area mismatch: " + itoa(lo) + " ≠ " + itoa(req)
+	}
+
+	pieces := itoa(lo)
+	if hi != lo {
+		pieces += "–" + itoa(hi)
+	}
+	board := itoa(req)
+	if opt > 0 {
+		board += " (+" + itoa(opt) + " optional)"
+	}
+	if lo <= req+opt && hi >= req {
+		return true, "areas compatible: pieces " + pieces + ", board " + board
+	}
+	return false, "area mismatch: pieces " + pieces + ", board " + board
 }
 
 // summary describes piece area against board area
 func (m *model) summary() string {
-	pieces, area, cells := len(m.selectedPieces()), m.pieceArea(), len(m.cells)
-	s := boldStyle.Render("pieces") + " " + itoa(pieces) + " (" + itoa(area) + " cells)  " +
+	pieces, cells := len(m.selectedPieces()), len(m.cells)
+	lo, hi := m.pieceArea()
+	area := itoa(lo)
+	if hi != lo {
+		area += "–" + itoa(hi)
+	}
+	s := boldStyle.Render("pieces") + " " + itoa(pieces) + " (" + area + " cells)  " +
 		boldStyle.Render("board") + " " + itoa(m.nrows) + "x" + itoa(m.ncols) + " (" + itoa(cells) + " cells)  " +
 		boldStyle.Render("fixed") + " " + itoa(len(m.fixed)) + "  "
-	switch {
-	case pieces == 0 || cells == 0:
+	if pieces == 0 || cells == 0 {
 		return s
-	case area == cells:
-		return s + okStyle.Render("areas match")
-	default:
-		return s + warnStyle.Render("area mismatch: "+itoa(area)+" ≠ "+itoa(cells))
 	}
+	ok, text := m.areaCheck()
+	if ok {
+		return s + okStyle.Render(text)
+	}
+	return s + warnStyle.Render(text)
 }

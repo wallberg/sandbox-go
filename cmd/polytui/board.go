@@ -14,6 +14,7 @@ import (
 
 var (
 	onCellStyle   = lipgloss.NewStyle().Background(lipgloss.Color("238")).Foreground(lipgloss.Color("245"))
+	optCellStyle  = lipgloss.NewStyle().Background(lipgloss.Color("236")).Foreground(lipgloss.Color("243"))
 	rectCellStyle = lipgloss.NewStyle().Background(lipgloss.Color("24")).Foreground(lipgloss.Color("252"))
 	badCellStyle  = lipgloss.NewStyle().Background(lipgloss.Color("160")).Foreground(lipgloss.Color("231")).Bold(true)
 	axisStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
@@ -85,14 +86,26 @@ func (m *model) unfixAt(p taocp.Point) {
 	}
 }
 
-// setCell turns a board cell on or off; turning it off drops any fixed piece
-// covering it
+// setCell turns a board cell on (as a required cell) or off; turning it off
+// drops any fixed piece covering it
 func (m *model) setCell(p taocp.Point, on bool) {
+	delete(m.optional, p)
 	if on {
 		m.cells[p] = true
 	} else {
 		delete(m.cells, p)
 		m.unfixAt(p)
+	}
+}
+
+// setOptional adds a cell to the board as optional (may be left uncovered),
+// or makes an optional cell required
+func (m *model) setOptional(p taocp.Point, on bool) {
+	if on {
+		m.cells[p] = true
+		m.optional[p] = true
+	} else {
+		delete(m.optional, p)
 	}
 }
 
@@ -133,6 +146,7 @@ func (m *model) loadNamedBoard(i int) {
 	}
 
 	m.cells = make(taocp.Pointset)
+	m.optional = make(taocp.Pointset)
 	m.fixed = make(map[string]taocp.Polyomino)
 	m.resize(xMax+1, yMax+1)
 	for _, p := range points {
@@ -144,7 +158,7 @@ func (m *model) loadNamedBoard(i int) {
 // boardIsNamed reports whether the board is exactly the named board last
 // loaded, so replacing it loses nothing
 func (m *model) boardIsNamed() bool {
-	if m.boardIdx < 0 {
+	if m.boardIdx < 0 || len(m.optional) > 0 {
 		return false
 	}
 	points := taocp.PolyominoSets.Boards[m.cat.boardNames[m.boardIdx]].Placements[0]
@@ -167,6 +181,8 @@ func (m *model) updateBoard(key string) tea.Cmd {
 	switch key {
 	case " ", "x":
 		m.setCell(m.cur, !m.cells[m.cur])
+	case "o":
+		m.setOptional(m.cur, !m.optional[m.cur])
 	case "v":
 		m.visual, m.anchor = true, m.cur
 	case "a":
@@ -178,6 +194,7 @@ func (m *model) updateBoard(key string) tea.Cmd {
 	case "c":
 		return m.guard(len(m.cells) > 0 || len(m.fixed) > 0, "Clear the board and all fixed pieces?", func() tea.Cmd {
 			m.cells = make(taocp.Pointset)
+			m.optional = make(taocp.Pointset)
 			m.fixed = make(map[string]taocp.Polyomino)
 			return nil
 		})
@@ -244,6 +261,14 @@ func (m *model) updateVisual(key string) tea.Cmd {
 		m.visual = false
 	case "x", "d":
 		m.fillRect(false)
+		m.visual = false
+	case "o":
+		lo, hi := m.rect()
+		for x := lo.X; x <= hi.X; x++ {
+			for y := lo.Y; y <= hi.Y; y++ {
+				m.setOptional(taocp.Point{X: x, Y: y}, true)
+			}
+		}
 		m.visual = false
 	case "esc", "v", "q":
 		m.visual = false
@@ -381,11 +406,15 @@ func (m *model) viewBoard() (string, string) {
 			}
 		case m.visual && m.inRect(p):
 			style = rectCellStyle
-			if m.cells[p] {
+			if m.optional[p] {
+				text = "∘ "
+			} else if m.cells[p] {
 				text = "· "
 			}
 		case owner[p] != nil:
 			text, style = string(owner[p].label)+" ", pieceCell(owner[p])
+		case m.optional[p]:
+			text, style = "∘ ", optCellStyle
 		case m.cells[p]:
 			text, style = "· ", onCellStyle
 		}
@@ -412,14 +441,14 @@ func (m *model) viewBoard() (string, string) {
 	case m.visual:
 		lo, hi := m.rect()
 		info = fmt.Sprintf("selecting %c%c–%c%c", coords[lo.X], coords[lo.Y], coords[hi.X], coords[hi.Y])
-		help = "arrows extend • f fill • x erase • esc cancel"
+		help = "arrows extend • f fill • x erase • o optional • esc cancel"
 	default:
 		name := ""
 		if m.boardIdx >= 0 {
 			name = "  (from " + m.cat.boardNames[m.boardIdx] + ")"
 		}
 		info = fmt.Sprintf("cursor %c%c", coords[m.cur.X], coords[m.cur.Y]) + dimStyle.Render(name)
-		help = "arrows move • space toggle • v rectangle • a all • c clear • i invert • n/N named board • +/- rows • >/< cols • p place • u unfix"
+		help = "arrows move • space toggle • o optional • v rectangle • a all • c clear • i invert • n/N named board • +/- rows • >/< cols • p place • u unfix"
 	}
 
 	return grid + "\n\n" + info, help

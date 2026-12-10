@@ -35,7 +35,8 @@ Run `taocp <command> --help` for all options.
 
 ### polytui
 
-An interactive terminal UI for designing polyomino packing problems and solving them with `xcc`.
+An interactive terminal UI for designing polyomino packing problems and solving them with `xcc`, or
+`mcc` when pieces have counts.
 
 ```sh
 polytui [design.yaml]    # default design file: polytui.yaml
@@ -43,10 +44,15 @@ polytui [design.yaml]    # default design file: polytui.yaml
 
 - **Pieces**: select piece sets, or individual pieces, from
   [`taocp/assets/polyominoes.yaml`](taocp/assets/polyominoes.yaml), with a preview of each shape.
-- **Board**: draw the board cell by cell or by rectangle, or start from a named board. Press `p` to
-  pre-place pieces: arrows move, `o` rotates, `[`/`]` changes piece, `enter` fixes it in place.
+  By default each piece is used exactly once; `+`/`-` and `>`/`<` set a count range u..v instead,
+  e.g. `×4` or `×0..1` (on a set header, for the whole set).
+- **Board**: draw the board cell by cell or by rectangle, or start from a named board. `o` marks
+  cells optional (`∘`), so they may be left uncovered: packing instead of exact covering. Press `p`
+  to pre-place pieces: arrows move, `o` rotates, `[`/`]` changes piece, `enter` fixes it in place.
 - **Solve**: run the search in the background with live progress, cancel it, and step through the
-  coverings found. A board whose area doesn't match the pieces' area is reported without searching.
+  coverings found. A board whose area can't match the pieces' area is reported without searching.
+  The solver is XCC (Algorithm C), with optional cells as secondary items, unless a piece count
+  isn't 1, in which case it's MCC (Algorithm M).
 
 The title bar shows `[modified]` when the design has unsaved changes. Quitting, reloading and the
 clearing keys (`c`, `n`/`N`, `U`) ask for confirmation when they would discard work.
@@ -55,17 +61,20 @@ clearing keys (`c`, `n`/`N`, `U`) ask for confirmation when they would discard w
 | --- | --- |
 | `tab` / `shift+tab` | switch screens |
 | `space` | toggle a piece, set or board cell |
+| `+` `-` / `>` `<` | Pieces screen: raise / lower a piece's (or set's) max / min count |
+| `o` | Board screen: toggle a cell (or, after `v`, a rectangle) optional |
 | `v`, then `f` / `x` | fill / erase a rectangle of board cells |
 | `n` / `N` | load the next / previous named board |
-| `+` `-` / `>` `<` | add / remove board rows / columns |
+| `+` `-` / `>` `<` | Board screen: add / remove board rows / columns |
 | `p`, `u` | pre-place a piece, unfix the piece under the cursor |
 | `s` | solve; `esc` cancels, `←`/`→` steps through solutions, `L` changes the solution limit, `o` toggles the outline view |
 | `ctrl+s` / `ctrl+o` | save / reload the design file |
-| `ctrl+e` | export the problem as `taocp xcc` input (`design.xcc.yaml`) |
+| `ctrl+e` | export the problem as `taocp xcc` input (`design.xcc.yaml`), or `taocp mcc` input (`design.mcc.yaml`) when pieces have counts |
 | `q` | quit |
 
-Designs are saved as YAML. The board and fixed pieces use the same placement-pair notation as
-`polyominoes.yaml`, so a board can be copied into its `boards:` section:
+Designs are saved as YAML. The board, optional cells and fixed pieces use the same placement-pair
+notation as `polyominoes.yaml`, so a board can be copied into its `boards:` section. Piece counts
+other than 1 are saved as `counts`, e.g. `{s1pA: '0..3', s3pC: '2'}`.
 
 ```yaml
 rows: 5

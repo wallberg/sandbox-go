@@ -86,9 +86,11 @@ files move.
   Sample input: `samples/7.2.2.2-sat-as-covering.yaml`.
 - **`cmd/polytui/`** — interactive Bubble Tea TUI (`polytui [design.yaml]`) for polyomino
   packing: select pieces, draw/edit a board (or load a named board), pre-place pieces, and run
-  `taocp.XCC` in a cancellable goroutine. Builds problems with `taocp.PolyominoProblem` and uses
-  the `ExactCoverStats.Cancel`/`ProgressFunc` hooks. Designs save as YAML using the placement
-  pair format (`Polyomino.PairsString`); ctrl+e exports `taocp xcc` input.
+  `taocp.XCC` (or `taocp.MCC` when pieces have u..v counts) in a cancellable goroutine. Builds
+  problems with `taocp.PolyominoMultiProblem` (optional board cells become secondary items) and
+  uses the `ExactCoverStats.Cancel`/`ProgressFunc` hooks, which both XCC and MCC honor. Designs
+  save as YAML using the placement pair format (`Polyomino.PairsString`); ctrl+e exports
+  `taocp xcc` (or `taocp mcc`) input.
 - **`cmd/sat_rand/`**, **`cmd/actor_rpc/`**, **`cmd/test/`** — standalone experiment mains, not
   wired into the `taocp` CLI or the Taskfile package list.
 

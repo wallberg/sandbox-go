@@ -24,7 +24,9 @@ type solveState struct {
 	running   bool
 	cancel    chan struct{}
 	msgs      chan solveMsg
-	items     []string
+	algo      string   // "XCC" or "MCC"
+	items     []string // primary items
+	secondary []string // secondary items (optional cells)
 	solutions [][][]string
 	stats     taocp.ExactCoverStats
 	start     time.Time
@@ -57,23 +59,14 @@ func tickSolve(gen int) tea.Cmd {
 	})
 }
 
-// problem builds the XCC problem for the current design
-func (m *model) problem() ([]string, [][]string, []string, error) {
+// problem builds the XCC/MCC problem for the current design
+func (m *model) problem() (items []string, mults [][2]int, options [][]string, secondary []string, err error) {
 	pieces := m.selectedPieces()
 	if len(pieces) == 0 {
-		return nil, nil, nil, errors.New("no pieces selected")
+		return nil, nil, nil, nil, errors.New("no pieces selected")
 	}
 	if len(m.cells) == 0 {
-		return nil, nil, nil, errors.New("the board is empty")
-	}
-
-	var board taocp.Polyomino
-	for x := 0; x < m.nrows; x++ {
-		for y := 0; y < m.ncols; y++ {
-			if p := (taocp.Point{X: x, Y: y}); m.cells[p] {
-				board = append(board, p)
-			}
-		}
+		return nil, nil, nil, nil, errors.New("the board is empty")
 	}
 
 	var ppieces []taocp.PolyominoPiece
@@ -82,10 +75,11 @@ func (m *model) problem() ([]string, [][]string, []string, error) {
 			Name:       p.name,
 			Placements: p.placements,
 			Fixed:      m.fixed[p.name],
+			Count:      m.count(p.name),
 		})
 	}
 
-	return taocp.PolyominoProblem(board, ppieces)
+	return taocp.PolyominoMultiProblem(m.boardPolyomino(), m.optional, ppieces)
 }
 
 func (m *model) cancelSolve() {
@@ -117,17 +111,22 @@ func (m *model) startSolve() tea.Cmd {
 	s.idx = 0
 	s.elapsed = 0
 
-	items, options, secondary, err := m.problem()
+	items, mults, options, secondary, err := m.problem()
 	if err != nil {
 		s.err = err
 		return nil
 	}
-	if area, cells := m.pieceArea(), len(m.cells); area != cells {
-		s.err = fmt.Errorf("no covering possible: pieces cover %d cells but the board has %d", area, cells)
+	if ok, text := m.areaCheck(); !ok {
+		s.err = errors.New("no covering possible: " + text)
 		return nil
 	}
 
-	s.items = items
+	useMCC := m.needsMCC()
+	s.algo = "XCC"
+	if useMCC {
+		s.algo = "MCC"
+	}
+	s.items, s.secondary = items, secondary
 	s.running = true
 	s.start = time.Now()
 	s.cancel = make(chan struct{})
@@ -151,9 +150,14 @@ func (m *model) startSolve() tea.Cmd {
 			},
 		}
 
+		search := taocp.XCC(items, options, secondary, stats, nil)
+		if useMCC {
+			search = taocp.MCC(items, mults, options, secondary, stats)
+		}
+
 		var err error
 		count := 0
-		for solution, xerr := range taocp.XCC(items, options, secondary, stats, nil) {
+		for solution, xerr := range search {
 			if xerr != nil {
 				err = xerr
 				break
@@ -270,7 +274,14 @@ func (m *model) viewSolve() (string, string) {
 		status = okStyle.Render("search complete")
 	}
 
-	stats := fmt.Sprintf("limit %s  solutions %d  nodes %s  elapsed %s",
+	algo := s.algo
+	if algo == "" {
+		algo = "XCC"
+		if m.needsMCC() {
+			algo = "MCC"
+		}
+	}
+	stats := boldStyle.Render(algo) + fmt.Sprintf("  limit %s  solutions %d  nodes %s  elapsed %s",
 		limitString(s.limit), s.stats.Solutions, commas(s.stats.Nodes), s.elapsed.Round(10*time.Millisecond))
 	if s.stats.Solutions > maxKept {
 		stats += dimStyle.Render(fmt.Sprintf("  (first %d kept for viewing)", maxKept))
@@ -282,7 +293,8 @@ func (m *model) viewSolve() (string, string) {
 		solution := s.solutions[s.idx]
 		board = boldStyle.Render(fmt.Sprintf("solution %d of %d", s.idx+1, len(s.solutions))) + "\n\n"
 		if s.outline {
-			text, err := taocp.PolyominoSolutionString(s.items, solution)
+			cells := append(append([]string{}, s.items...), s.secondary...)
+			text, err := taocp.PolyominoSolutionString(cells, solution)
 			if err != nil {
 				text = errStyle.Render(err.Error())
 			}
@@ -314,6 +326,8 @@ func (m *model) renderSolution(solution [][]string) string {
 		switch {
 		case owner[p] != nil:
 			return pieceCell(owner[p]).Render(string(owner[p].label) + " ")
+		case m.optional[p]:
+			return optCellStyle.Render("∘ ")
 		case m.cells[p]:
 			return onCellStyle.Render("· ")
 		default:

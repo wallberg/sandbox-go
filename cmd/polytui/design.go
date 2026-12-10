@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/wallberg/sandbox-go/taocp"
@@ -13,21 +14,47 @@ import (
 
 // designFile is the saved form of a design. Board and fixed placements use the
 // placement pair format of taocp/assets/polyominoes.yaml, so a board can be
-// pasted directly into its boards: section.
+// pasted directly into its boards: section. Optional cells (a subset of the
+// board) may be left uncovered; counts give piece multiplicities as "n" or
+// "u..v", for pieces not used exactly once.
 type designFile struct {
-	Rows   int               `yaml:"rows"`
-	Cols   int               `yaml:"cols"`
-	Board  string            `yaml:"board"`
-	Pieces []string          `yaml:"pieces,flow"`
-	Fixed  map[string]string `yaml:"fixed,omitempty"`
+	Rows     int               `yaml:"rows"`
+	Cols     int               `yaml:"cols"`
+	Board    string            `yaml:"board"`
+	Optional string            `yaml:"optional,omitempty"`
+	Pieces   []string          `yaml:"pieces,flow"`
+	Counts   map[string]string `yaml:"counts,omitempty"`
+	Fixed    map[string]string `yaml:"fixed,omitempty"`
+}
+
+// parseCount parses a piece multiplicity, "n" or "u..v"
+func parseCount(s string) ([2]int, error) {
+	lo, hi, found := strings.Cut(strings.TrimSpace(s), "..")
+	u, err := strconv.Atoi(lo)
+	if err != nil {
+		return [2]int{}, fmt.Errorf("invalid count %q", s)
+	}
+	v := u
+	if found {
+		if v, err = strconv.Atoi(hi); err != nil {
+			return [2]int{}, fmt.Errorf("invalid count %q", s)
+		}
+	}
+	if u < 0 || v < 1 || u > v || v > maxCount {
+		return [2]int{}, fmt.Errorf("invalid count %q: want 0 <= u <= v, 1 <= v <= %d", s, maxCount)
+	}
+	return [2]int{u, v}, nil
 }
 
 // boardPolyomino returns the board cells as a sorted Polyomino
-func (m *model) boardPolyomino() taocp.Polyomino {
+func (m *model) boardPolyomino() taocp.Polyomino { return m.sortedCells(m.cells) }
+
+// sortedCells returns a set of board cells as a sorted Polyomino
+func (m *model) sortedCells(cells taocp.Pointset) taocp.Polyomino {
 	var po taocp.Polyomino
 	for x := 0; x < m.nrows; x++ {
 		for y := 0; y < m.ncols; y++ {
-			if p := (taocp.Point{X: x, Y: y}); m.cells[p] {
+			if p := (taocp.Point{X: x, Y: y}); cells[p] {
 				po = append(po, p)
 			}
 		}
@@ -42,8 +69,17 @@ func (m *model) designData() ([]byte, error) {
 		Cols:  m.ncols,
 		Board: m.boardPolyomino().PairsString(),
 	}
+	if len(m.optional) > 0 {
+		d.Optional = m.sortedCells(m.optional).PairsString()
+	}
 	for _, p := range m.selectedPieces() {
 		d.Pieces = append(d.Pieces, p.name)
+		if c := m.count(p.name); c != [2]int{1, 1} {
+			if d.Counts == nil {
+				d.Counts = make(map[string]string)
+			}
+			d.Counts[p.name] = strings.TrimPrefix(countString(c), "×")
+		}
 	}
 	if len(m.fixed) > 0 {
 		d.Fixed = make(map[string]string)
@@ -122,12 +158,40 @@ func (m *model) load() error {
 		}
 	}
 
+	optional := make(taocp.Pointset)
+	if strings.TrimSpace(d.Optional) != "" {
+		po, err := taocp.ParsePlacementPairs(strings.TrimSpace(d.Optional))
+		if err != nil {
+			return fmt.Errorf("%s: optional: %w", m.path, err)
+		}
+		for _, p := range po {
+			if !cells[p] {
+				return fmt.Errorf("%s: optional cell %c%c is not on the board", m.path, coords[p.X], coords[p.Y])
+			}
+			optional[p] = true
+		}
+	}
+
 	selected := make(map[string]bool)
 	for _, name := range d.Pieces {
 		if m.cat.byName[name] == nil {
 			return fmt.Errorf("%s: unknown piece %q", m.path, name)
 		}
 		selected[name] = true
+	}
+
+	counts := make(map[string][2]int)
+	for name, s := range d.Counts {
+		if !selected[name] {
+			return fmt.Errorf("%s: counted piece %q is not in pieces", m.path, name)
+		}
+		c, err := parseCount(s)
+		if err != nil {
+			return fmt.Errorf("%s: %s: %w", m.path, name, err)
+		}
+		if c != [2]int{1, 1} {
+			counts[name] = c
+		}
 	}
 
 	fixed := make(map[string]taocp.Polyomino)
@@ -156,27 +220,43 @@ func (m *model) load() error {
 	}
 
 	m.nrows, m.ncols = d.Rows, d.Cols
-	m.cells, m.selected, m.fixed = cells, selected, fixed
+	m.cells, m.optional, m.selected, m.counts, m.fixed = cells, optional, selected, counts, fixed
 	m.boardIdx = -1
 	m.cur = taocp.Point{}
 	m.markSaved()
 	return nil
 }
 
-// export writes the XCC problem for the current design in the YAML format read
-// by `taocp xcc`, returning the path written
-func (m *model) export() (string, error) {
-	items, options, secondary, err := m.problem()
+// export writes the problem for the current design in the YAML format read by
+// `taocp xcc` (to <design>.xcc.yaml) or, when piece counts need MCC, by
+// `taocp mcc` (to <design>.mcc.yaml, with {u,v} suffixes on items whose
+// multiplicity is not {1, 1}). It returns the path written and the taocp
+// command which reads it.
+func (m *model) export() (path, command string, err error) {
+	items, mults, options, secondary, err := m.problem()
 	if err != nil {
-		return "", err
+		return "", "", err
+	}
+
+	command = "xcc"
+	if m.needsMCC() {
+		command = "mcc"
+		named := make([]string, len(items))
+		for i, item := range items {
+			named[i] = item
+			if u, v := mults[i][0], mults[i][1]; u != 1 || v != 1 {
+				named[i] = fmt.Sprintf("%s{%d,%d}", item, u, v)
+			}
+		}
+		items = named
 	}
 
 	data, err := yaml.Marshal(taocp.NewExactCoverYaml(items, secondary, options))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
-	path := strings.TrimSuffix(strings.TrimSuffix(m.path, ".yaml"), ".yml") + ".xcc.yaml"
+	path = strings.TrimSuffix(strings.TrimSuffix(m.path, ".yaml"), ".yml") + "." + command + ".yaml"
 	header := "--- # polytui export of " + m.path + "\n"
-	return path, os.WriteFile(path, append([]byte(header), data...), 0o644)
+	return path, command, os.WriteFile(path, append([]byte(header), data...), 0o644)
 }

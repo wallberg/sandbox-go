@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -264,7 +265,7 @@ func TestSaveLoadExport(t *testing.T) {
 			m2.nrows, m2.ncols, len(m2.cells), len(m2.selectedPieces()), m2.fixed)
 	}
 
-	xccPath, err := m2.export()
+	xccPath, _, err := m2.export()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,5 +413,190 @@ func TestConfirm(t *testing.T) {
 	pressCmd(m, "y")
 	if len(m.cells) != 0 {
 		t.Fatal("clear board: not cleared")
+	}
+}
+
+// pieceCursor moves the Pieces screen cursor to a piece, or a set header
+func pieceCursor(t *testing.T, m *model, name string) {
+	t.Helper()
+	m.screen = screenPieces
+	for i, row := range m.pieceRows() {
+		if (row.piece != nil && row.piece.name == name) || (row.piece == nil && "set "+row.set == name) {
+			m.pcursor = i
+			return
+		}
+	}
+	t.Fatalf("piece %s not found", name)
+}
+
+func TestCounts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.yaml")
+	m := newModel(newCatalog(), path)
+
+	// Count keys select the piece and clamp to 0 <= u <= v, 1 <= v
+	pieceCursor(t, m, "s1pA")
+	press(m, "-")
+	if !m.selected["s1pA"] || m.count("s1pA") != [2]int{1, 1} {
+		t.Fatalf("- at 1..1: selected=%v count=%v", m.selected["s1pA"], m.count("s1pA"))
+	}
+	press(m, "<", "<")
+	if m.count("s1pA") != [2]int{0, 1} || !m.needsMCC() {
+		t.Fatalf("<< : count=%v needsMCC=%v", m.count("s1pA"), m.needsMCC())
+	}
+	press(m, ">", ">", ">")
+	if m.count("s1pA") != [2]int{3, 3} {
+		t.Fatalf(">>> from 0..1: count=%v; want [3 3]", m.count("s1pA"))
+	}
+	press(m, "+", "-", "-", "-")
+	if m.count("s1pA") != [2]int{1, 1} || m.needsMCC() || len(m.counts) != 0 {
+		t.Fatalf("+--- from 3..3: count=%v counts=%v", m.count("s1pA"), m.counts)
+	}
+
+	// Four monominoes cover 2x2, using MCC
+	press(m, "+", "+", "+", ">", ">", ">")
+	if m.count("s1pA") != [2]int{4, 4} || !strings.Contains(m.View(), "×4") {
+		t.Fatalf("count=%v; want [4 4] shown as ×4", m.count("s1pA"))
+	}
+	namedBoard(t, m, "2x2")
+	if !strings.Contains(m.summary(), "areas match") {
+		t.Errorf("summary: %s", m.summary())
+	}
+	m.solve.limit = 0
+	press(m, "s")
+	waitDone(t, m)
+	if m.solve.algo != "MCC" || m.solve.err != nil || m.solve.stats.Solutions != 1 {
+		t.Fatalf("2x2 by 4 monominoes: algo=%s err=%v solutions=%d", m.solve.algo, m.solve.err, m.solve.stats.Solutions)
+	}
+	press(m, "o")
+	if view := m.View(); !strings.Contains(view, "MCC") || !strings.Contains(view, "+---") {
+		t.Errorf("solve view:\n%s", view)
+	}
+
+	// Too few monominoes
+	pieceCursor(t, m, "s1pA")
+	press(m, "<", "-")
+	if ok, text := m.areaCheck(); ok {
+		t.Errorf("1..3 monominoes on 2x2: area check passed: %s", text)
+	}
+
+	// Set header: any subset of the pentominoes packs 6x10
+	m = newModel(newCatalog(), path)
+	pieceCursor(t, m, "set 5")
+	press(m, "<")
+	if n := len(m.selectedPieces()); n != 12 || m.count("s5pX") != [2]int{0, 1} {
+		t.Fatalf("set header <: %d selected, X count %v", n, m.count("s5pX"))
+	}
+	namedBoard(t, m, "6x10")
+	press(m, "s")
+	waitDone(t, m)
+	if m.solve.algo != "MCC" || m.solve.err != nil || len(m.solve.solutions) != 1 {
+		t.Fatalf("pentominoes 0..1 on 6x10: algo=%s err=%v solutions=%d", m.solve.algo, m.solve.err, len(m.solve.solutions))
+	}
+}
+
+func TestOptional(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.yaml")
+	m := newModel(newCatalog(), path)
+
+	// A domino on 2x2 with the top row optional: one packing, by XCC
+	pieceCursor(t, m, "s2pB")
+	press(m, " ")
+	namedBoard(t, m, "2x2")
+	m.cur = taocp.Point{}
+	press(m, "o", "right", "o")
+	if len(m.optional) != 2 || len(m.cells) != 4 {
+		t.Fatalf("optional=%v cells=%d", m.optional, len(m.cells))
+	}
+	if !strings.Contains(m.summary(), "+2 optional") || !strings.Contains(m.View(), "∘") {
+		t.Errorf("summary: %s", m.summary())
+	}
+	m.solve.limit = 0
+	press(m, "s")
+	waitDone(t, m)
+	if m.solve.algo != "XCC" || m.solve.err != nil || m.solve.stats.Solutions != 1 {
+		t.Fatalf("domino on 2x2 with optional top: algo=%s err=%v solutions=%d", m.solve.algo, m.solve.err, m.solve.stats.Solutions)
+	}
+	if view := m.View(); !strings.Contains(view, "∘") {
+		t.Errorf("solution view missing uncovered optional cells:\n%s", view)
+	}
+	press(m, "o")
+	if view := m.View(); !strings.Contains(view, ".") || !strings.Contains(view, "+---") {
+		t.Errorf("outline view:\n%s", view)
+	}
+
+	// Toggling back makes the cell required; turning it off drops it
+	m.screen = screenBoard
+	press(m, "o")
+	if m.optional[m.cur] || !m.cells[m.cur] {
+		t.Error("o on an optional cell: want required")
+	}
+	press(m, "o", " ")
+	if m.optional[m.cur] || m.cells[m.cur] {
+		t.Error("space on an optional cell: want removed")
+	}
+
+	// Visual mode marks a rectangle optional
+	press(m, "v", "down", "o")
+	if !m.optional[taocp.Point{X: 0, Y: 1}] || !m.optional[taocp.Point{X: 1, Y: 1}] {
+		t.Errorf("visual o: optional=%v", m.optional)
+	}
+}
+
+func TestMultiSaveLoadExport(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.yaml")
+	m := newModel(newCatalog(), path)
+	pieceCursor(t, m, "s1pA")
+	press(m, "+", "+", "+", ">", ">", ">")
+	pieceCursor(t, m, "s2pB")
+	press(m, "<")
+	namedBoard(t, m, "2x2")
+	m.cur = taocp.Point{X: 1, Y: 1}
+	press(m, "o", "p", "enter", "esc")
+	if _, ok := m.fixed["s1pA"]; !ok {
+		t.Fatalf("fixed = %v", m.fixed)
+	}
+
+	if err := m.save(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	for _, want := range []string{"optional: \"11\"", "s1pA: \"4\"", "s2pB: 0..1"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("saved design missing %q:\n%s", want, data)
+		}
+	}
+
+	m2 := newModel(newCatalog(), path)
+	if err := m2.load(); err != nil {
+		t.Fatal(err)
+	}
+	if m2.count("s1pA") != [2]int{4, 4} || m2.count("s2pB") != [2]int{0, 1} ||
+		len(m2.optional) != 1 || len(m2.fixed) != 1 || m2.dirty() {
+		t.Errorf("reloaded: counts=%v optional=%v fixed=%v dirty=%v", m2.counts, m2.optional, m2.fixed, m2.dirty())
+	}
+
+	xPath, command, err := m2.export()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if command != "mcc" || !strings.HasSuffix(xPath, ".mcc.yaml") {
+		t.Errorf("export: %s %s", command, xPath)
+	}
+	data, _ = os.ReadFile(xPath)
+	var xc taocp.ExactCoverYaml
+	if err := yaml.Unmarshal(data, &xc); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(xc.Items, "s1pA{4,4}") || !slices.Contains(xc.Items, "s2pB{0,1}") ||
+		!slices.Contains(xc.Items, "s1pA@") || !slices.Equal(xc.SItems, []string{"11"}) {
+		t.Errorf("exported items %v sitems %v", xc.Items, xc.SItems)
+	}
+
+	// Invalid counts are rejected
+	for _, bad := range []string{"2..1", "x", "0", "100"} {
+		os.WriteFile(path, []byte("rows: 1\ncols: 1\nboard: '00'\npieces: [s1pA]\ncounts: {s1pA: '"+bad+"'}\n"), 0o644)
+		if err := m2.load(); err == nil {
+			t.Errorf("count %q: expected error", bad)
+		}
 	}
 }
