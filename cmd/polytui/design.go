@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"sort"
@@ -34,7 +35,8 @@ func (m *model) boardPolyomino() taocp.Polyomino {
 	return po
 }
 
-func (m *model) save() error {
+// designData returns the design in its saved form
+func (m *model) designData() ([]byte, error) {
 	d := designFile{
 		Rows:  m.nrows,
 		Cols:  m.ncols,
@@ -52,9 +54,33 @@ func (m *model) save() error {
 
 	data, err := yaml.Marshal(d)
 	if err != nil {
+		return nil, err
+	}
+	return append([]byte("--- # polytui design\n"), data...), nil
+}
+
+// markSaved records the current design as the last saved or loaded one
+func (m *model) markSaved() {
+	m.saved, _ = m.designData()
+}
+
+// dirty reports whether the design has changed since it was last saved or
+// loaded
+func (m *model) dirty() bool {
+	data, err := m.designData()
+	return err != nil || !bytes.Equal(data, m.saved)
+}
+
+func (m *model) save() error {
+	data, err := m.designData()
+	if err != nil {
 		return err
 	}
-	return os.WriteFile(m.path, append([]byte("--- # polytui design\n"), data...), 0o644)
+	if err := os.WriteFile(m.path, data, 0o644); err != nil {
+		return err
+	}
+	m.saved = data
+	return nil
 }
 
 // load replaces the current design with the one in m.path; on error the
@@ -133,6 +159,7 @@ func (m *model) load() error {
 	m.cells, m.selected, m.fixed = cells, selected, fixed
 	m.boardIdx = -1
 	m.cur = taocp.Point{}
+	m.markSaved()
 	return nil
 }
 

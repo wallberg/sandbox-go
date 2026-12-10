@@ -119,10 +119,47 @@ type model struct {
 
 	// Solve screen
 	solve solveState
+
+	saved   []byte        // design as last saved or loaded; see dirty()
+	confirm *confirmation // open confirmation dialog, if non-nil
+}
+
+// confirmation is a y/n dialog guarding an operation which would lose work
+type confirmation struct {
+	prompt string
+	action func() tea.Cmd
+}
+
+// ask opens a confirmation dialog; action runs if the user confirms
+func (m *model) ask(prompt string, action func() tea.Cmd) tea.Cmd {
+	m.confirm = &confirmation{prompt: prompt, action: action}
+	return nil
+}
+
+// guard runs action now if lossy is false, otherwise after confirmation
+func (m *model) guard(lossy bool, prompt string, action func() tea.Cmd) tea.Cmd {
+	if lossy {
+		return m.ask(prompt, action)
+	}
+	return action()
+}
+
+// updateConfirm handles keys while the confirmation dialog is open
+func (m *model) updateConfirm(key string) tea.Cmd {
+	switch key {
+	case "y", "Y", "enter":
+		action := m.confirm.action
+		m.confirm = nil
+		return action()
+	case "n", "N", "esc", "q":
+		m.confirm = nil
+		m.setStatus("cancelled")
+	}
+	return nil
 }
 
 func newModel(cat *catalog, path string) *model {
-	return &model{
+	m := &model{
 		cat:      cat,
 		path:     path,
 		screen:   screenPieces,
@@ -134,6 +171,8 @@ func newModel(cat *catalog, path string) *model {
 		fixed:    make(map[string]taocp.Polyomino),
 		solve:    solveState{limit: 1},
 	}
+	m.markSaved()
+	return m
 }
 
 func (m *model) setStatus(s string) { m.status, m.isErr = s, false }
@@ -156,6 +195,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status = ""
 
 		// Modal states get first refusal on keys
+		if m.confirm != nil {
+			return m, m.updateConfirm(key)
+		}
 		if m.placing {
 			return m, m.updatePlace(key)
 		}
@@ -165,8 +207,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		switch key {
 		case "ctrl+c", "q":
-			m.cancelSolve()
-			return m, tea.Quit
+			return m, m.guard(m.dirty(), "Quit without saving changes to "+m.path+"?", func() tea.Cmd {
+				m.cancelSolve()
+				return tea.Quit
+			})
 		case "tab":
 			m.screen = (m.screen + 1) % 3
 			return m, nil
@@ -181,12 +225,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case "ctrl+o":
-			if err := m.load(); err != nil {
-				m.setError(err)
-			} else {
-				m.setStatus("loaded " + m.path)
-			}
-			return m, nil
+			return m, m.guard(m.dirty(), "Discard unsaved changes and reload "+m.path+"?", func() tea.Cmd {
+				if err := m.load(); err != nil {
+					m.setError(err)
+				} else {
+					m.setStatus("loaded " + m.path)
+				}
+				return nil
+			})
 		case "ctrl+e":
 			if path, err := m.export(); err != nil {
 				m.setError(err)
@@ -201,7 +247,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		switch m.screen {
 		case screenPieces:
-			m.updatePieces(key)
+			return m, m.updatePieces(key)
 		case screenBoard:
 			return m, m.updateBoard(key)
 		case screenSolve:
@@ -222,6 +268,7 @@ var (
 	warnStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
 	okStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("120"))
 	boldStyle      = lipgloss.NewStyle().Bold(true)
+	dialogStyle    = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("214")).Padding(1, 3)
 )
 
 func (m *model) View() string {
@@ -237,6 +284,9 @@ func (m *model) View() string {
 		}
 	}
 	b.WriteString(dimStyle.Render("  " + m.path))
+	if m.dirty() {
+		b.WriteString(warnStyle.Render(" [modified]"))
+	}
 	b.WriteString("\n\n")
 
 	var body, help string
@@ -247,6 +297,20 @@ func (m *model) View() string {
 		body, help = m.viewBoard()
 	case screenSolve:
 		body, help = m.viewSolve()
+	}
+	if m.confirm != nil {
+		prompt := boldStyle
+		if m.width > 0 {
+			prompt = prompt.Width(min(60, max(20, m.width-10)))
+		}
+		box := dialogStyle.Render(prompt.Render(m.confirm.prompt) + "\n\n" +
+			dimStyle.Render("y confirm • n/esc cancel"))
+		width := max(m.width, lipgloss.Width(box))
+		height := max(lipgloss.Height(body), lipgloss.Height(box))
+		body = lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
+		help = "y confirm • n/esc cancel"
+	} else {
+		help += " • tab screens • s solve • ctrl+s save • ctrl+o reload • ctrl+e export • q quit"
 	}
 	b.WriteString(body)
 	b.WriteString("\n\n")
@@ -261,7 +325,6 @@ func (m *model) View() string {
 		}
 	}
 	b.WriteString("\n")
-	help += " • tab screens • s solve • ctrl+s save • ctrl+o reload • ctrl+e export • q quit"
 	if m.width > 0 {
 		b.WriteString(helpStyle.Width(m.width).Render(help))
 	} else {

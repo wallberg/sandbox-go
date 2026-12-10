@@ -289,3 +289,128 @@ func TestSaveLoadExport(t *testing.T) {
 		t.Error("failed load changed the model")
 	}
 }
+
+// pressCmd sends one key and returns the resulting command
+func pressCmd(m *model, key string) tea.Cmd {
+	var msg tea.KeyMsg
+	switch key {
+	case "esc":
+		msg = tea.KeyMsg{Type: tea.KeyEsc}
+	case "ctrl+o":
+		msg = tea.KeyMsg{Type: tea.KeyCtrlO}
+	case "ctrl+s":
+		msg = tea.KeyMsg{Type: tea.KeyCtrlS}
+	default:
+		msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}
+	}
+	_, cmd := m.Update(msg)
+	return cmd
+}
+
+func isQuit(cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	_, ok := cmd().(tea.QuitMsg)
+	return ok
+}
+
+func TestConfirm(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.yaml")
+
+	// A clean design quits immediately
+	m := newModel(newCatalog(), path)
+	if m.dirty() {
+		t.Fatal("new model is dirty")
+	}
+	if cmd := pressCmd(m, "q"); !isQuit(cmd) || m.confirm != nil {
+		t.Fatal("clean quit: want immediate quit")
+	}
+
+	// A dirty design asks first
+	m = newModel(newCatalog(), path)
+	selectSet(m, "5")
+	if !m.dirty() || !strings.Contains(m.View(), "[modified]") {
+		t.Fatal("want dirty design marked [modified]")
+	}
+	if cmd := pressCmd(m, "q"); isQuit(cmd) || m.confirm == nil {
+		t.Fatal("dirty quit: want dialog")
+	}
+	if !strings.Contains(m.View(), "Quit without saving") {
+		t.Errorf("view missing dialog:\n%s", m.View())
+	}
+	pressCmd(m, "x") // ignored
+	if m.confirm == nil {
+		t.Fatal("other keys should not close the dialog")
+	}
+	pressCmd(m, "n")
+	if m.confirm != nil || len(m.selectedPieces()) != 12 {
+		t.Fatal("cancel: want dialog closed, selection kept")
+	}
+	pressCmd(m, "q")
+	if cmd := pressCmd(m, "y"); !isQuit(cmd) {
+		t.Fatal("confirmed quit: want quit")
+	}
+
+	// Clearing pieces asks
+	m = newModel(newCatalog(), path)
+	selectSet(m, "5")
+	pressCmd(m, "c")
+	if m.confirm == nil {
+		t.Fatal("clear pieces: want dialog")
+	}
+	pressCmd(m, "y")
+	if len(m.selectedPieces()) != 0 {
+		t.Fatal("clear pieces: not cleared")
+	}
+
+	// Saving makes the design clean again
+	selectSet(m, "5")
+	pressCmd(m, "ctrl+s")
+	if m.dirty() || strings.Contains(m.View(), "[modified]") {
+		t.Fatal("saved design is still dirty")
+	}
+
+	// Untouched named boards cycle without asking; edited ones ask
+	namedBoard(t, m, "6x10")
+	pressCmd(m, "n")
+	if m.confirm != nil {
+		t.Fatal("untouched named board: want no dialog")
+	}
+	namedBoard(t, m, "6x10")
+	press(m, " ")
+	pressCmd(m, "n")
+	if m.confirm == nil {
+		t.Fatal("edited board: want dialog")
+	}
+	pressCmd(m, "esc")
+	if len(m.cells) != 59 {
+		t.Fatalf("cancelled replace changed the board: %d cells", len(m.cells))
+	}
+
+	// Reload asks when dirty
+	pressCmd(m, "ctrl+o")
+	if m.confirm == nil {
+		t.Fatal("dirty reload: want dialog")
+	}
+	pressCmd(m, "y")
+	if len(m.cells) != 0 || m.dirty() {
+		t.Fatalf("reload: %d cells, dirty=%v", len(m.cells), m.dirty())
+	}
+
+	// Clearing the board asks only when there is something to clear
+	m.screen = screenBoard
+	pressCmd(m, "c")
+	if m.confirm != nil {
+		t.Fatal("clear empty board: want no dialog")
+	}
+	namedBoard(t, m, "6x10")
+	pressCmd(m, "c")
+	if m.confirm == nil {
+		t.Fatal("clear board: want dialog")
+	}
+	pressCmd(m, "y")
+	if len(m.cells) != 0 {
+		t.Fatal("clear board: not cleared")
+	}
+}

@@ -141,6 +141,24 @@ func (m *model) loadNamedBoard(i int) {
 	m.setStatus("loaded board " + name)
 }
 
+// boardIsNamed reports whether the board is exactly the named board last
+// loaded, so replacing it loses nothing
+func (m *model) boardIsNamed() bool {
+	if m.boardIdx < 0 {
+		return false
+	}
+	points := taocp.PolyominoSets.Boards[m.cat.boardNames[m.boardIdx]].Placements[0]
+	if len(points) != len(m.cells) {
+		return false
+	}
+	for _, p := range points {
+		if !m.cells[p] {
+			return false
+		}
+	}
+	return true
+}
+
 func (m *model) updateBoard(key string) tea.Cmd {
 	if m.moveCursor(key) {
 		return nil
@@ -158,8 +176,11 @@ func (m *model) updateBoard(key string) tea.Cmd {
 			}
 		}
 	case "c":
-		m.cells = make(taocp.Pointset)
-		m.fixed = make(map[string]taocp.Polyomino)
+		return m.guard(len(m.cells) > 0 || len(m.fixed) > 0, "Clear the board and all fixed pieces?", func() tea.Cmd {
+			m.cells = make(taocp.Pointset)
+			m.fixed = make(map[string]taocp.Polyomino)
+			return nil
+		})
 	case "i":
 		// Invert
 		for x := 0; x < m.nrows; x++ {
@@ -168,10 +189,18 @@ func (m *model) updateBoard(key string) tea.Cmd {
 				m.setCell(p, !m.cells[p])
 			}
 		}
-	case "n":
-		m.loadNamedBoard(m.boardIdx + 1)
-	case "N":
-		m.loadNamedBoard(m.boardIdx - 1)
+	case "n", "N":
+		next := m.boardIdx + 1
+		if key == "N" {
+			next = m.boardIdx - 1
+		}
+		n := len(m.cat.boardNames)
+		name := m.cat.boardNames[((next%n)+n)%n]
+		lossy := len(m.fixed) > 0 || (len(m.cells) > 0 && !m.boardIsNamed())
+		return m.guard(lossy, "Replace the board with "+name+"?", func() tea.Cmd {
+			m.loadNamedBoard(next)
+			return nil
+		})
 	case "+", "=":
 		m.resize(m.nrows+1, m.ncols)
 	case "-", "_":
@@ -185,7 +214,10 @@ func (m *model) updateBoard(key string) tea.Cmd {
 	case "u":
 		m.unfixAt(m.cur)
 	case "U":
-		m.fixed = make(map[string]taocp.Polyomino)
+		return m.guard(len(m.fixed) > 0, "Unfix all "+itoa(len(m.fixed))+" pieces?", func() tea.Cmd {
+			m.fixed = make(map[string]taocp.Polyomino)
+			return nil
+		})
 	}
 	return nil
 }

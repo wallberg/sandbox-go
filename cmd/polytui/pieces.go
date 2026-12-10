@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/wallberg/sandbox-go/taocp"
 )
@@ -52,7 +53,7 @@ func (m *model) selectPiece(name string, on bool) {
 	}
 }
 
-func (m *model) updatePieces(key string) {
+func (m *model) updatePieces(key string) tea.Cmd {
 	rows := m.pieceRows()
 
 	switch key {
@@ -88,10 +89,18 @@ func (m *model) updatePieces(key string) {
 			m.selectPiece(p.name, true)
 		}
 	case "c":
-		for _, p := range m.cat.pieces {
-			m.selectPiece(p.name, false)
+		prompt := "Deselect all " + itoa(len(m.selected)) + " pieces"
+		if n := len(m.fixed); n > 0 {
+			prompt += " and drop " + itoa(n) + " fixed placements"
 		}
+		return m.guard(len(m.selected) > 0, prompt+"?", func() tea.Cmd {
+			for _, p := range m.cat.pieces {
+				m.selectPiece(p.name, false)
+			}
+			return nil
+		})
 	}
+	return nil
 }
 
 func (m *model) viewPieces() (string, string) {

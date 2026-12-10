@@ -48,6 +48,9 @@ polytui [design.yaml]    # default design file: polytui.yaml
 - **Solve**: run the search in the background with live progress, cancel it, and step through the
   coverings found. A board whose area doesn't match the pieces' area is reported without searching.
 
+The title bar shows `[modified]` when the design has unsaved changes. Quitting, reloading and the
+clearing keys (`c`, `n`/`N`, `U`) ask for confirmation when they would discard work.
+
 | Key | Action |
 | --- | --- |
 | `tab` / `shift+tab` | switch screens |
