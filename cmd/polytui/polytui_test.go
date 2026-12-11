@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/xml"
 	"errors"
 	"os"
 	"path/filepath"
@@ -769,6 +770,138 @@ func TestCursor(t *testing.T) {
 	for _, c := range palette {
 		if c := lipgloss.Color(c); c == board || c == place {
 			t.Errorf("piece color %v is a cursor color", c)
+		}
+	}
+}
+
+// svgDoc is the content of an exported SVG file
+type svgDoc struct {
+	XMLName xml.Name `xml:"http://www.w3.org/2000/svg svg"`
+	Cells   []struct {
+		Fill string `xml:"fill,attr"`
+	} `xml:"g>rect"`
+	Text []string `xml:"g>text"`
+	Path struct {
+		D string `xml:"d,attr"`
+	} `xml:"path"`
+}
+
+// fills counts the cells with a background color
+func (d svgDoc) fills(color string) int {
+	n := 0
+	for _, cell := range d.Cells {
+		if cell.Fill == color {
+			n++
+		}
+	}
+	return n
+}
+
+// symbols counts the text elements equal to s
+func (d svgDoc) symbols(s string) int {
+	n := 0
+	for _, text := range d.Text {
+		if text == s {
+			n++
+		}
+	}
+	return n
+}
+
+// exportedSVG presses ctrl+g and parses the file it should write
+func exportedSVG(t *testing.T, m *model, name string) svgDoc {
+	t.Helper()
+	press(m, "ctrl+g")
+	path := filepath.Join(filepath.Dir(m.path), name)
+	if m.isErr || !strings.Contains(m.status, path) {
+		t.Fatalf("status %q; want export to %s", m.status, path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc svgDoc
+	if err := xml.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("%v:\n%s", err, data)
+	}
+	return doc
+}
+
+func TestExportSVG(t *testing.T) {
+	m := newModel(newCatalog(), filepath.Join(t.TempDir(), "d.yaml"))
+
+	press(m, "ctrl+g")
+	if !m.isErr {
+		t.Error("Pieces screen: expected an error")
+	}
+	for _, m.screen = range []screen{screenBoard, screenSolve} {
+		press(m, "ctrl+g")
+		if !m.isErr {
+			t.Errorf("empty board on screen %d: expected an error", m.screen)
+		}
+	}
+
+	// Two dominoes on 2x2, one of them fixed on the top row, with an extra
+	// optional cell
+	m.screen = screenPieces
+	pieceCursor(t, m, "s2pB")
+	press(m, " ", "+")
+	namedBoard(t, m, "2x2")
+	m.cur = taocp.Point{}
+	press(m, "p")
+	if _, cells, _ := m.ghost(); cells[0].X != cells[1].X {
+		press(m, "o")
+	}
+	press(m, "enter", "esc", ">")
+	m.cur = taocp.Point{X: 0, Y: 2}
+	press(m, "o")
+
+	piece := hexColor(m.cat.byName["s2pB"].color)
+	on, opt := hexColor(onCellStyle.GetBackground()), hexColor(optCellStyle.GetBackground())
+
+	for _, m.screen = range []screen{screenBoard, screenSolve} {
+		doc := exportedSVG(t, m, "d.svg")
+		if len(doc.Cells) != 5 || doc.fills(piece) != 2 || doc.fills(on) != 2 || doc.fills(opt) != 1 {
+			t.Errorf("screen %d: cells %v", m.screen, doc.Cells)
+		}
+		if doc.symbols("B") != 2 || doc.symbols("·") != 2 || doc.symbols("∘") != 1 {
+			t.Errorf("screen %d: text %q", m.screen, doc.Text)
+		}
+	}
+
+	// Outline without a solution, on screen and exported
+	press(m, "o")
+	if view := m.View(); !strings.Contains(view, "+---") {
+		t.Errorf("outline view without a solution:\n%s", view)
+	}
+	doc := exportedSVG(t, m, "d.outline.svg")
+	if doc.symbols("B") != 2 || doc.symbols(".") != 3 || doc.Path.D == "" {
+		t.Errorf("outline: path %q text %q", doc.Path.D, doc.Text)
+	}
+
+	// With a solution; the two copies of the domino are separated by a line
+	press(m, "s")
+	waitDone(t, m)
+	if len(m.solve.solutions) != 1 {
+		t.Fatalf("err=%v, %d solutions", m.solve.err, len(m.solve.solutions))
+	}
+	doc = exportedSVG(t, m, "d.solution-1.outline.svg")
+	if doc.symbols("B") != 4 || doc.symbols(".") != 1 || !strings.Contains(doc.Path.D, "M4 28H76") {
+		t.Errorf("solution outline: path %q text %q", doc.Path.D, doc.Text)
+	}
+	press(m, "o")
+	doc = exportedSVG(t, m, "d.solution-1.svg")
+	if doc.fills(piece) != 4 || doc.fills(opt) != 1 || doc.symbols("B") != 4 {
+		t.Errorf("solution: cells %v text %q", doc.Cells, doc.Text)
+	}
+}
+
+func TestHexColor(t *testing.T) {
+	for color, want := range map[string]string{
+		"0": "#000000", "16": "#000000", "203": "#ff5f5f", "231": "#ffffff", "238": "#444444", "255": "#eeeeee",
+	} {
+		if got := hexColor(lipgloss.Color(color)); got != want {
+			t.Errorf("hexColor(%s) = %s; want %s", color, got, want)
 		}
 	}
 }

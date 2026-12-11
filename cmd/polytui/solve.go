@@ -301,29 +301,26 @@ func (m *model) viewSolve() (string, string) {
 
 	// Board
 	var board string
-	if len(s.solutions) > 0 {
-		solution := s.solutions[s.idx]
+	solution := m.viewedSolution()
+	if solution != nil {
 		board = boldStyle.Render(fmt.Sprintf("solution %d of %d", s.idx+1, len(s.solutions))) + "\n\n"
-		if s.outline {
-			cells := append(append([]string{}, s.items...), s.secondary...)
-			text, err := taocp.PolyominoSolutionString(cells, solution)
-			if err != nil {
-				text = errStyle.Render(err.Error())
-			}
-			board += text
-		} else {
-			board += m.renderSolution(solution)
+	}
+	if s.outline && (solution != nil || len(m.cells) > 0) {
+		text, err := taocp.PolyominoSolutionString(m.outlineProblem())
+		if err != nil {
+			text = errStyle.Render(err.Error())
 		}
+		board += text
 	} else {
-		board = m.renderSolution(nil)
+		board += m.renderSolution(solution)
 	}
 
 	return status + "\n" + stats + "\n\n" + board, help
 }
 
-// renderSolution draws a solution (or just the fixed pieces, if nil) on the
-// board grid
-func (m *model) renderSolution(solution [][]string) string {
+// solutionOwner maps each cell covered by a solution (or just by the fixed
+// pieces, if nil) to its piece
+func (m *model) solutionOwner(solution [][]string) map[taocp.Point]*pieceInfo {
 	owner := m.fixedOwner()
 	for _, option := range solution {
 		p := m.cat.byName[option[0]]
@@ -334,17 +331,32 @@ func (m *model) renderSolution(solution [][]string) string {
 		}
 	}
 
+	return owner
+}
+
+// solutionCell returns the symbol and style of a cell, given the result of
+// solutionOwner; ok is false if there is nothing to draw
+func (m *model) solutionCell(owner map[taocp.Point]*pieceInfo, p taocp.Point) (symbol string, style lipgloss.Style, ok bool) {
+	switch {
+	case owner[p] != nil:
+		return string(owner[p].label), pieceCell(owner[p]), true
+	case m.optional[p]:
+		return "∘", optCellStyle, true
+	case m.cells[p]:
+		return "·", onCellStyle, true
+	}
+	return "", lipgloss.NewStyle(), false
+}
+
+// renderSolution draws a solution (or just the fixed pieces, if nil) on the
+// board grid
+func (m *model) renderSolution(solution [][]string) string {
+	owner := m.solutionOwner(solution)
 	return m.renderGrid(func(p taocp.Point) string {
-		switch {
-		case owner[p] != nil:
-			return pieceCell(owner[p]).Render(string(owner[p].label) + " ")
-		case m.optional[p]:
-			return optCellStyle.Render("∘ ")
-		case m.cells[p]:
-			return onCellStyle.Render("· ")
-		default:
-			return lipgloss.NewStyle().Render("  ")
+		if symbol, style, ok := m.solutionCell(owner, p); ok {
+			return style.Render(symbol + " ")
 		}
+		return "  "
 	})
 }
 

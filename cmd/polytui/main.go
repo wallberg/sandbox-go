@@ -8,7 +8,8 @@
 //	polytui [design.yaml]
 //
 // The design file is loaded at startup if it exists, and is the target of
-// save (ctrl+s), reload (ctrl+o), and export to XCC YAML (ctrl+e).
+// save (ctrl+s), reload (ctrl+o), and export to XCC YAML (ctrl+e). The board as
+// displayed is exported to an SVG file next to it with ctrl+g.
 package main
 
 import (

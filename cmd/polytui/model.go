@@ -250,6 +250,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.setStatus("exported " + strings.ToUpper(command) + " problem to " + path + "; try: " + try)
 			}
 			return m, nil
+		case "ctrl+g":
+			if path, err := m.exportSVG(); err != nil {
+				m.setError(err)
+			} else {
+				m.setStatus("exported drawing to " + path)
+			}
+			return m, nil
 		case "s":
 			m.screen = screenSolve
 			return m, m.startSolve()
@@ -320,7 +327,7 @@ func (m *model) View() string {
 		body = lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
 		help = "y confirm • n/esc cancel"
 	} else {
-		help += " • tab screens • s solve • ctrl+s save • ctrl+o reload • ctrl+e export • q quit"
+		help += " • tab screens • s solve • ctrl+s save • ctrl+o reload • ctrl+e export • ctrl+g svg • q quit"
 	}
 	b.WriteString(body)
 	b.WriteString("\n\n")

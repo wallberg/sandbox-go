@@ -70,6 +70,7 @@ clearing keys (`c`, `n`/`N`, `U`) ask for confirmation when they would discard w
 | `s` | solve; `esc` cancels, `←`/`→` steps through solutions, `L` changes the solution limit, `o` toggles the outline view |
 | `ctrl+s` / `ctrl+o` | save (with the solution being viewed) / reload the design file |
 | `ctrl+e` | export the problem as `taocp xcc` input (`design.xcc.yaml`), or `taocp mcc` input (`design.mcc.yaml`) when pieces have counts |
+| `ctrl+g` | export the board or solution as displayed, in regular or outline view, as an SVG drawing (`design.svg`, `design.outline.svg`, `design.solution-1.svg`, `design.solution-1.outline.svg`) |
 | `q` | quit |
 
 Designs are saved as YAML. The board, optional cells and fixed pieces use the same placement-pair

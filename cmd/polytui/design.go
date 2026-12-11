@@ -321,6 +321,12 @@ func (m *model) load() error {
 	return nil
 }
 
+// basePath is the design file path without its YAML extension, for naming
+// exported files
+func (m *model) basePath() string {
+	return strings.TrimSuffix(strings.TrimSuffix(m.path, ".yaml"), ".yml")
+}
+
 // export writes the problem for the current design in the YAML format read by
 // `taocp xcc` (to <design>.xcc.yaml) or, when piece counts need MCC, by
 // `taocp mcc` (to <design>.mcc.yaml, with {u,v} suffixes on items whose
@@ -350,7 +356,7 @@ func (m *model) export() (path, command string, err error) {
 		return "", "", err
 	}
 
-	path = strings.TrimSuffix(strings.TrimSuffix(m.path, ".yaml"), ".yml") + "." + command + ".yaml"
+	path = m.basePath() + "." + command + ".yaml"
 	header := "--- # polytui export of " + m.path + "\n"
 	return path, command, os.WriteFile(path, append([]byte(header), data...), 0o644)
 }
