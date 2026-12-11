@@ -18,7 +18,15 @@ var (
 	rectCellStyle = lipgloss.NewStyle().Background(lipgloss.Color("24")).Foreground(lipgloss.Color("252"))
 	badCellStyle  = lipgloss.NewStyle().Background(lipgloss.Color("160")).Foreground(lipgloss.Color("231")).Bold(true)
 	axisStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
+
+	// Cursors for editing the board and for placing a piece; the backgrounds
+	// must stay distinct from the cell styles above and the piece palette
+	boardCursorStyle = lipgloss.NewStyle().Background(lipgloss.Color("226")).Foreground(lipgloss.Color("16")).Bold(true)
+	placeCursorStyle = lipgloss.NewStyle().Background(lipgloss.Color("231")).Foreground(lipgloss.Color("16")).Bold(true)
 )
+
+// cursorMark fills the second column of the cell under the cursor
+const cursorMark = "◂"
 
 // renderGrid draws the board grid with coordinate axes; cell returns the
 // rendered two-column text for each position
@@ -419,8 +427,16 @@ func (m *model) viewBoard() (string, string) {
 			text, style = "· ", onCellStyle
 		}
 
-		if p == m.cur && !m.placing {
-			style = style.Reverse(true)
+		if p == m.cur {
+			text = strings.TrimSuffix(text, " ") + cursorMark
+			switch {
+			case !m.placing:
+				style = boardCursorStyle
+			case ghostValid:
+				style = placeCursorStyle
+			default:
+				style = placeCursorStyle.Foreground(badCellStyle.GetBackground())
+			}
 		}
 		return style.Render(text)
 	})

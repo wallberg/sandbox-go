@@ -10,6 +10,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/wallberg/sandbox-go/taocp"
 	"gopkg.in/yaml.v2"
 )
@@ -711,5 +712,63 @@ func TestSaveMultiSolution(t *testing.T) {
 	}
 	if withSolution, _ := m2.save(); !withSolution {
 		t.Error("reloaded MCC solution not resaved")
+	}
+}
+
+func TestCursor(t *testing.T) {
+	m := newModel(newCatalog(), filepath.Join(t.TempDir(), "d.yaml"))
+	pieceCursor(t, m, "s2pB")
+	press(m, " ")
+	namedBoard(t, m, "2x2")
+
+	// check that the only cursor is on a cell showing symbol, and that it
+	// doesn't change the width of the grid
+	check := func(name, symbol string) {
+		t.Helper()
+		view, _ := m.viewBoard()
+		grid, _, _ := strings.Cut(view, "\n\n")
+		if strings.Count(grid, cursorMark) != 1 || !strings.Contains(grid, symbol+cursorMark) {
+			t.Errorf("%s: want one cursor %q in:\n%s", name, symbol+cursorMark, grid)
+		}
+		for _, line := range strings.Split(grid, "\n") {
+			if w := lipgloss.Width(line); w != 2+2*m.ncols {
+				t.Errorf("%s: line %q has width %d; want %d", name, line, w, 2+2*m.ncols)
+			}
+		}
+	}
+
+	m.cur = taocp.Point{}
+	check("selected", "·")
+	press(m, "o")
+	check("optional", "∘")
+	press(m, "v", "right")
+	check("rectangle", "·")
+	press(m, "esc")
+	m.cur = taocp.Point{}
+	press(m, " ")
+	check("empty", " ")
+	press(m, " ", "p")
+	check("placing, fits", "B")
+	m.cur = taocp.Point{X: 1, Y: 1}
+	if _, _, valid := m.ghost(); valid {
+		t.Fatal("domino fits at the corner")
+	}
+	check("placing, does not fit", "B")
+	m.cur = taocp.Point{}
+	press(m, "enter")
+	if m.placing || len(m.fixed) != 1 {
+		t.Fatalf("placing=%v fixed=%v", m.placing, m.fixed)
+	}
+	check("fixed piece", "B")
+
+	// The cursors must not look like each other or like any piece
+	board, place := boardCursorStyle.GetBackground(), placeCursorStyle.GetBackground()
+	if board == place {
+		t.Errorf("both cursors have background %v", board)
+	}
+	for _, c := range palette {
+		if c := lipgloss.Color(c); c == board || c == place {
+			t.Errorf("piece color %v is a cursor color", c)
+		}
 	}
 }
