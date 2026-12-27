@@ -90,6 +90,12 @@ fixed:
   s5pX: '[13]1 2[0-2]'
 ```
 
+### YAML Samples
+
+* [§7.2.2.2 Formula 3, 4 - Satisfiability as a covering problem](./samples/7.2.2.2-sat-as-covering.yaml)
+* [Blokus Storage Box](./samples/box.yaml)
+* [Blokus Christmas Pattern](./samples/christmas.yaml)
+
 ### Experiments
 
 Standalone programs, not part of the Task build:
